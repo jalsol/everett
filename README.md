@@ -21,8 +21,18 @@ Everett should discover both completion orders from the available actions, show 
 | 1. [Prove GoSim replay](openspec/changes/archive/2026-12-16-prove-gosim-replay/proposal.md) | Can an unmodified worker reproduce a history and verify a shared prefix across different endings? | [Design](openspec/changes/archive/2026-12-16-prove-gosim-replay/design.md) · [Spec](openspec/specs/scenario-replay/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-prove-gosim-replay/tasks.md) |
 | 2. [Model overlapping actions](openspec/changes/archive/2026-12-16-model-overlapping-actions/proposal.md) | Can a small Go SDK coordinate concurrent work and distinguish a lost record from a stalled test? | [Design](openspec/changes/archive/2026-12-16-model-overlapping-actions/design.md) · [Actions](openspec/specs/async-scenarios/spec.md) · [Properties](openspec/specs/property-evaluation/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-model-overlapping-actions/tasks.md) |
 | 3. [Explore scenario branches](openspec/changes/archive/2026-12-16-explore-scenario-branches/proposal.md) | Can Everett discover the failure without a supplied failing script and retain it as a CI regression? | [Design](openspec/changes/archive/2026-12-16-explore-scenario-branches/design.md) · [Search](openspec/specs/scenario-exploration/spec.md) · [Regression](openspec/specs/regression-workflow/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-explore-scenario-branches/tasks.md) |
+| 4. [Fuzz normal programs](openspec/changes/fuzz-normal-programs/proposal.md) | Can an ordinary Go program be explored by fuzzing its inputs and environment without Everett choosing its operation order? | [Design](openspec/changes/fuzz-normal-programs/design.md) · [Tasks](openspec/changes/fuzz-normal-programs/tasks.md) |
 
-All three changes have shipped in this prototype. The exploration benchmark compares guided selection with the uniform baseline under equal budgets.
+The first three changes have shipped in this prototype. The exploration benchmark compares guided selection with the uniform baseline under equal budgets. The fourth change is planned and not yet implemented.
+
+Its specs will be implemented in this order:
+
+1. [program-simulation](openspec/changes/fuzz-normal-programs/specs/program-simulation/spec.md) — run ordinary Go tests as simulated workloads.
+2. [workload-fuzzing](openspec/changes/fuzz-normal-programs/specs/workload-fuzzing/spec.md) — represent inputs as fuzzer decisions, record guidance and search within bounded campaigns.
+3. [environment-faults](openspec/changes/fuzz-normal-programs/specs/environment-faults/spec.md) — add deterministic fault profiles, fault pauses and custom hooks.
+4. [property-evaluation](openspec/changes/fuzz-normal-programs/specs/property-evaluation/spec.md) — evaluate the assertion vocabulary and declared property catalog across a campaign.
+5. [scenario-replay](openspec/changes/fuzz-normal-programs/specs/scenario-replay/spec.md) — store program runs and verify exact and regression replay.
+6. [regression-workflow](openspec/changes/fuzz-normal-programs/specs/regression-workflow/spec.md) — expose program findings, replay commands and the CI result contract.
 
 ## Run the replay experiment
 
