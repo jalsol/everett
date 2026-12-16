@@ -25,7 +25,7 @@
 
 - [x] 4.1 Evaluate all five assertion kinds across a program campaign: Always and AlwaysOrUnreachable on every evaluation, Sometimes and Reachable after at least one satisfying evaluation, and Unreachable when reached. Verify tests for a failing Always in one run, an unsatisfied Sometimes, a reached Unreachable and a campaign cut short before a decision.
 - [x] 4.2 Enforce the declared property catalog: report every declared property including unevaluated ones, keep unexercised required properties incomplete, and reject duplicate or conflicting declarations. Verify catalog, unevaluated-property and declaration-conflict tests.
-- [ ] 4.3 Document the assertion vocabulary, campaign aggregation and catalog requirements in the SDK documentation, and verify the documented example matches the implemented API.
+- [x] 4.3 Document the assertion vocabulary, campaign aggregation and catalog requirements in the SDK documentation, and verify the documented example matches the implemented API.
 
 ## 5. Search, findings and replay
 

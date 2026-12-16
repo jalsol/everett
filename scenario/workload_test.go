@@ -325,3 +325,22 @@ func TestPropertyCatalogConflictRejectedBeforeRun(t *testing.T) {
 		t.Fatal("workload ran with a conflicting property catalog")
 	}
 }
+
+func TestDocumentedWorkloadExample(t *testing.T) {
+	RunWorkload(t, Workload{
+		Properties: []Property{
+			{ID: "positive", Kind: Always},
+			{ID: "saw-positive", Kind: Sometimes},
+			{ID: "empty-cart", Kind: Unreachable},
+		},
+		Run: func(_ context.Context, ctx *WorkloadContext) error {
+			value := ctx.Int(1, 10)
+			ctx.Always("positive", value > 0)
+			ctx.Sometimes("saw-positive", value > 5)
+			if value == 0 {
+				ctx.Unreachable("empty-cart", true)
+			}
+			return nil
+		},
+	})
+}
