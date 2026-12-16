@@ -37,6 +37,7 @@ check() {
 }
 
 if [ "$job" = regression ]; then
+    go test -ldflags=-checklinkname=0 ./internal/replay -run '^TestWorkerCancellationAndCleanup$' -v
     corpus=docs/synthetic-regressions
     python3 - "$corpus" <<'PY'
 import json

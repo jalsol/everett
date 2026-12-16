@@ -234,7 +234,9 @@ Run the same commands as the GitHub workflows from the checkout root.
 ```
 
 The regression workflow runs on pull requests and pushes to `main`. It
-replays a reviewed clean history and a fault-injected control, expecting
+also runs Everett’s worker cancellation self-test, which checks that a
+canceled request returns no artifact, the worker exits cleanly, and a
+fresh worker can exactly replay the same scenario. The workflow then replays a reviewed clean history and a fault-injected control, expecting
 exits 0 and 1 respectively. The scheduled or manually dispatched discovery
 workflow runs both policies across three paired seeds and uploads JSON
 summaries, replay artifacts, and confirmation evidence. For a downloaded

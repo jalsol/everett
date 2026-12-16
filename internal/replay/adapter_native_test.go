@@ -62,15 +62,18 @@ func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenari
 	}
 	replies := make(chan response, 1)
 	go func() {
+		defer close(replies)
 		result, err := workerRequest(t, worker, data, seed)
 		replies <- response{result, err}
 	}()
 
-	var result *metatesting.RunResult
+	var reply response
 	select {
-	case reply := <-replies:
-		result, err = reply.result, reply.err
+	case reply = <-replies:
 	case <-ctx.Done():
+	}
+	// Cancellation wins even if the reply became ready at the same time.
+	if err := ctx.Err(); err != nil {
 		// Closing MetaT mid-response closes its output pipe and can abort the
 		// process with SIGPIPE. Discard ownership now and drain within the
 		// native watchdog before reaping the worker.
@@ -78,12 +81,15 @@ func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenari
 		reaped := make(chan struct{})
 		go func() {
 			defer close(reaped)
-			<-replies
+			for range replies {
+				// Discard any response not already received by the select.
+			}
 			_ = worker.Close()
 		}()
 		t.Cleanup(func() { <-reaped })
-		return Artifact{}, ctx.Err()
+		return Artifact{}, err
 	}
+	result, err := reply.result, reply.err
 	if err != nil {
 		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: %w", err)
