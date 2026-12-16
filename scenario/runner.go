@@ -30,7 +30,9 @@ type Runner struct {
 	epoch      uint64
 	next       uint64
 	holds      bool
-	sequence   uint64
+	trace      []Event
+	started    time.Time
+	now        func() time.Time
 	active     map[ID]*Operation
 	closed     bool
 	restarting bool
@@ -38,7 +40,7 @@ type Runner struct {
 }
 
 func New(machine string) *Runner {
-	return &Runner{actions: make(map[string]Action), machine: machine, epoch: 1, active: make(map[ID]*Operation), waitLimit: time.Second}
+	return &Runner{actions: make(map[string]Action), machine: machine, epoch: 1, started: time.Now(), now: time.Now, active: make(map[ID]*Operation), waitLimit: time.Second}
 }
 
 func (r *Runner) Register(name string, action Action) error {
@@ -56,15 +58,16 @@ func (r *Runner) Register(name string, action Action) error {
 
 // Operation exposes identity to work and holds the lifecycle observed by the runner.
 type Operation struct {
-	ctx        context.Context
-	changed    chan struct{}
-	milestones map[string][]milestone
-	id         ID
-	runner     *Runner
-	cancel     context.CancelFunc
-	done       chan struct{}
-	returned   chan struct{}
-	result     Result
+	ctx            context.Context
+	changed        chan struct{}
+	milestones     map[string][]milestone
+	id             ID
+	runner         *Runner
+	cancel         context.CancelFunc
+	done           chan struct{}
+	returned       chan struct{}
+	result         Result
+	last, terminal uint64
 }
 
 func (op *Operation) ID() ID { return op.id }
@@ -96,6 +99,7 @@ func (r *Runner) Start(name, argument string) (*Operation, error) {
 	}
 	r.next++
 	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, ctx: ctx, cancel: cancel, done: make(chan struct{}), returned: make(chan struct{}), changed: make(chan struct{}), milestones: make(map[string][]milestone)}
+	op.last = r.record(Event{Kind: "start", Occurrence: Occurrence{Operation: op.id, Name: name}}).Sequence
 	r.active[op.id] = op
 	r.mu.Unlock()
 	go func() {
@@ -104,7 +108,7 @@ func (r *Runner) Start(name, argument string) (*Operation, error) {
 		r.mu.Lock()
 		if !op.result.Interrupted {
 			op.result.Err = err
-			close(op.done)
+			r.finish(op, "complete")
 		}
 		delete(r.active, op.id)
 		close(op.returned)
@@ -124,6 +128,7 @@ func (r *Runner) Cancel(op *Operation) error {
 		return errors.New("operation already terminated")
 	default:
 		op.result.CancelRequested = true
+		r.record(Event{Kind: "cancel", Occurrence: Occurrence{Operation: op.id}, Predecessors: []uint64{op.last}})
 		op.cancel()
 		return nil
 	}
@@ -140,6 +145,7 @@ func (r *Runner) Join(ctx context.Context, op *Operation) (Result, error) {
 		select {
 		case <-op.done:
 			result := op.result
+			r.record(Event{Kind: "join", Occurrence: Occurrence{Operation: op.id}, Predecessors: []uint64{op.terminal}})
 			r.mu.Unlock()
 			return result, nil
 		default:

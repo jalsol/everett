@@ -13,12 +13,6 @@ type Occurrence struct {
 	Number    int
 }
 
-type Event struct {
-	Occurrence Occurrence
-	Sequence   uint64
-	Held       bool
-}
-
 type milestone struct {
 	event   Event
 	release chan struct{}
@@ -66,13 +60,14 @@ func (op *Operation) announce(name string, cooperative bool) (<-chan struct{}, e
 		return nil, errors.New("operation already terminated")
 	default:
 	}
-	r.sequence++
 	entries := op.milestones[name]
-	entry := milestone{event: Event{
-		Occurrence: Occurrence{op.id, name, len(entries) + 1},
-		Sequence:   r.sequence,
-		Held:       cooperative && r.holds,
-	}}
+	entry := milestone{event: r.record(Event{
+		Occurrence:   Occurrence{op.id, name, len(entries) + 1},
+		Kind:         "milestone",
+		Predecessors: []uint64{op.last},
+		Held:         cooperative && r.holds,
+	})}
+	op.last = entry.event.Sequence
 	if entry.event.Held {
 		entry.release = make(chan struct{})
 	}
@@ -94,7 +89,7 @@ func (r *Runner) Await(ctx context.Context, op *Operation, name string, number i
 		if len(entries) >= number {
 			event := entries[number-1].event
 			r.mu.Unlock()
-			return event, nil
+			return copyEvent(event), nil
 		}
 		hold, blocked := op.blockingHold()
 		changed := op.changed
@@ -133,6 +128,7 @@ func (r *Runner) Release(op *Operation, occurrence Occurrence) error {
 		return errors.New("no active hold for occurrence")
 	}
 	entry := &entries[occurrence.Number-1]
+	op.last = r.record(Event{Kind: "release", Occurrence: occurrence, Predecessors: []uint64{entry.event.Sequence}}).Sequence
 	close(entry.release)
 	entry.release = nil
 	return nil

@@ -39,7 +39,7 @@ func (r *Runner) Restart(ctx context.Context, mode RestartMode, device func(cont
 		if mode == Crash {
 			op.result.Interrupted = true
 			op.result.Err = ErrInterrupted
-			close(op.done)
+			r.finish(op, "interrupt")
 		} else {
 			op.result.CancelRequested = true
 		}
@@ -64,5 +64,10 @@ func (r *Runner) Restart(ctx context.Context, mode RestartMode, device func(cont
 	}
 	r.epoch++
 	r.next = 0
+	name := "graceful"
+	if mode == Crash {
+		name = "crash"
+	}
+	r.record(Event{Kind: "restart", Occurrence: Occurrence{Operation: ID{Machine: r.machine, Epoch: r.epoch}, Name: name}})
 	return nil
 }
