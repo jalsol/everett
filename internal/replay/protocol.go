@@ -1,9 +1,14 @@
 package replay
 
+import "time"
+
 const (
-	scenarioEnv  = "EVERETT_SCENARIO"
-	eventTag     = "everett.replay"
-	workerTestID = "TestCollectorWorker"
+	virtualLimit  = time.Second
+	maxFrameBytes = 128 * 1024
+	maxLogBytes   = 512 * 1024
+	scenarioEnv   = "EVERETT_SCENARIO"
+	eventTag      = "everett.replay"
+	workerTestID  = "TestCollectorWorker"
 )
 
 type terminal struct {

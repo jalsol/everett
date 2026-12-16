@@ -24,7 +24,11 @@ func TestCollectorWorker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := rt.SetTimeout(virtualLimit); err != nil {
+		t.Fatal(err)
+	}
 	start := time.Now()
+	outputBytes := 0
 	sequence := 0
 	emit := func(value frame) {
 		sequence++
@@ -36,6 +40,10 @@ func TestCollectorWorker(t *testing.T) {
 		data, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)
+		}
+		outputBytes += len(data)
+		if outputBytes > maxFrameBytes {
+			t.Fatal("replay frame output limit exceeded")
 		}
 		slog.Info(eventTag, "frame", string(data))
 	}
@@ -57,6 +65,10 @@ func TestCollectorWorker(t *testing.T) {
 			time.Sleep(time.Millisecond)
 			record("pending", c.pending)
 			continue
+		}
+		if scenario.Fixture.Stall {
+			time.Sleep(2 * virtualLimit)
+			t.Fatal("stalled fixture exceeded its virtual time limit")
 		}
 		c.complete(batch, decision, record)
 	}

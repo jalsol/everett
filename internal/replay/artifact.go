@@ -21,6 +21,7 @@ const (
 type Fixture struct {
 	BatchRecord string `json:"batch_record"`
 	NewRecord   string `json:"new_record"`
+	Stall       bool   `json:"stall,omitempty"`
 }
 
 type Decision struct {

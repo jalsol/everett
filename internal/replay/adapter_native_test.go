@@ -9,35 +9,68 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/neria-cloud/gosim/metatesting"
 )
 
-func runScenario(t *testing.T, worker *metatesting.MetaT, scenario Scenario, seed int64) (Artifact, error) {
+const nativeLimit = 2 * time.Second
+
+type adapter struct {
+	worker *metatesting.MetaT
+}
+
+func (a *adapter) discard() {
+	if a.worker != nil {
+		// MetaT registers cleanup with the test, which also checks Close's result.
+		_ = a.worker.Close()
+		a.worker = nil
+	}
+}
+
+func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, error) {
 	t.Helper()
 	data, err := encodeScenario(scenario)
 	if err != nil {
 		return Artifact{}, err
 	}
+	if a.worker == nil {
+		a.worker = metatesting.ForPackage(t, metatesting.Options{})
+	}
+	worker := a.worker
+	closed := make(chan struct{})
+	watchdog := time.AfterFunc(nativeLimit, func() {
+		defer close(closed)
+		_ = worker.Close()
+	})
 	result, err := worker.Run(t, &metatesting.RunConfig{
 		Test: workerTestID, Seed: seed,
 		ExtraEnv: []string{scenarioEnv + "=" + string(data)},
 	})
+	if !watchdog.Stop() {
+		<-closed
+		a.worker = nil
+		return Artifact{}, fmt.Errorf("incomplete worker run: native deadline %s exceeded", nativeLimit)
+	}
 	if err != nil {
+		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: %w", err)
 	}
 	if result.Failed || result.Err != "" {
+		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: %s", result.Err)
 	}
 
 	final, records, err := decodeFrames(result.LogOutput)
 	if err != nil {
+		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: %w", err)
 	}
 	identity := final.Identity
 	if identity.TestID != workerTestID || identity.BuildDigest != result.BuildDigest ||
 		identity.ReplayRevision != result.ReplayRevision || identity.Seed != seed ||
 		identity.FixtureDigest != scenario.Fixture.digest() {
+		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: terminal identity mismatch")
 	}
 	return Artifact{Identity: identity, Scenario: scenario, Expected: Evidence{
@@ -46,6 +79,9 @@ func runScenario(t *testing.T, worker *metatesting.MetaT, scenario Scenario, see
 }
 
 func decodeFrames(logs []byte) (terminal, []Record, error) {
+	if len(logs) > maxLogBytes {
+		return terminal{}, nil, fmt.Errorf("worker log exceeds %d bytes", maxLogBytes)
+	}
 	var last *terminal
 	var records []Record
 	seq := 0

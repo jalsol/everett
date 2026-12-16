@@ -37,6 +37,13 @@ GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/replay
 
 The first commands can download the pinned toolchain and dependencies. The build and native test use the local module cache. The linker flag allows GoSim's runtime linknames in the native test driver. Set `GOTOOLCHAIN` in the shell running these commands to select the compiler for this experiment.
 
+Replay inputs allow up to 128 decisions and 16 KiB of JSON. The worker has
+a one-second virtual deadline and a 128 KiB budget for replay frame payloads.
+The native adapter rejects captured logs above 512 KiB and starts closing a
+worker after two wall-clock seconds per run. GoSim's close can wait up to five
+more seconds before killing the process. A timed-out or invalid run is
+incomplete, and the next run starts a fresh worker.
+
 ## Review the plans
 
 With OpenSpec installed, run these commands from the checkout.

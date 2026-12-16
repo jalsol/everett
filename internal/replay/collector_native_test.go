@@ -7,15 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/neria-cloud/gosim/metatesting"
 )
 
 func TestCollectorContinuations(t *testing.T) {
-	worker := metatesting.ForPackage(t, metatesting.Options{})
+	driver := new(adapter)
 	run := func(s Scenario) Artifact {
 		t.Helper()
-		artifact, err := runScenario(t, worker, s, 1)
+		artifact, err := driver.run(t, s, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,5 +70,33 @@ func TestDecodeFramesRejectsBrokenStreams(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestStalledFixtureDiscardsWorker(t *testing.T) {
+	driver := new(adapter)
+	scenario := referenceScenario()
+	_, err := driver.run(t, scenario, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWorker := driver.worker
+	scenario.Fixture.Stall = true
+	stalled, err := driver.run(t, scenario, 1)
+	if err == nil || !strings.Contains(err.Error(), "incomplete worker run") ||
+		stalled.Expected.Checksum != "" || driver.worker != nil {
+		t.Fatalf("stalled run returned %+v with error %v, worker %p", stalled, err, driver.worker)
+	}
+	scenario.Fixture.Stall = false
+	fresh, err := driver.run(t, scenario, 1)
+	if err != nil || driver.worker == oldWorker {
+		t.Fatalf("replacement worker: %p, error %v", driver.worker, err)
+	}
+	checkFinal(t, fresh, nil, false)
+}
+
+func TestWorkerLogLimit(t *testing.T) {
+	if _, _, err := decodeFrames(make([]byte, maxLogBytes+1)); err == nil || !strings.Contains(err.Error(), "worker log exceeds") {
+		t.Fatalf("oversized log: %v", err)
 	}
 }

@@ -10,7 +10,7 @@
 
 - [x] 2.1 Define the versioned fixture, decision and evidence records. Round-trip a canonical artifact and reject unknown actions, unsupported versions and over-limit histories before launch.
 - [x] 2.2 Implement the native test adapter with per-run input and structured result decoding. Confirm a reused worker receives only the current fixture and reject malformed, repeated and missing terminal records.
-- [ ] 2.3 Bound worker time and output, document the configured limits and verify a stalled fixture is reported incomplete and discarded before the next run.
+- [x] 2.3 Bound worker time and output, document the configured limits and verify a stalled fixture is reported incomplete and discarded before the next run.
 - [ ] 2.4 Implement prefix fingerprints and first-difference reports. Test sorted choice sets, reordered events, missing observations and different suffixes of unequal length.
 
 ## 3. Decide whether replay is reliable enough
