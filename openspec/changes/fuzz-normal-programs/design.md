@@ -71,4 +71,4 @@ A confirmed program violation is rerun twice from its artifact before being reta
 
 ## Migration Plan
 
-Introduce the SDK workload API and protocol, the `fuzz` command, program artifact handling, and the program worker path. Remove `explore`, the action-order SDK, the collector demonstration, old scenario discovery/replay code, their tests, specs and CI, then rewrite the user manual and standalone checkout example around normal-program fuzzing. Validate against a temporary external module that imports the product package and uses GoSim with no extra product changes. Rollback is removal of the new command/workload path.
+Introduce the SDK workload API and protocol, the `fuzz` command, program artifact handling, and the program worker path. Remove `explore`, the action-order SDK, the collector demonstration, old scenario discovery/replay code, their tests, specs and CI, then rewrite the user manual and standalone example repository around normal-program fuzzing. Validate against a temporary external module that imports the product package and uses GoSim with no extra product changes. Rollback is removal of the new command/workload path.

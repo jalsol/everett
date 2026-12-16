@@ -1,16 +1,73 @@
 # Everett
 
-*One program. Many possible worlds.*
+Everett runs a Go test with different inputs and goroutine schedules. When a
+check fails, it saves the inputs and simulation seed so you can reproduce the
+failure and try a fix against the same case.
 
-Everett fuzzes an ordinary Go program's inputs and deterministic simulated
-environment. The workload keeps its own control flow and concurrency, declares
-the properties that should hold, and asks for inputs where it uses them.
-Everett runs a fresh GoSim worker for each candidate, confirms violations with
-two exact reruns, saves replayable artifacts, and reports them through a CI
-contract.
+## Can a canceled semaphore waiter strand the next one?
 
+Yes. In the [semaphore example](https://github.com/jalsol/everett-checkout-example/tree/037ec1c),
+the product is vendored `golang.org/x/sync/semaphore` from before its 2020
+cancellation fix. A request for 10 units is first in line, then canceled while
+9 units are free. The old code removes it but never wakes the following request
+for 1 unit, so that request sleeps until its own context ends. The bug is
+[golang/go#37852](https://github.com/golang/go/issues/37852); upstream fixed it
+in [`43a5402`](https://github.com/golang/sync/commit/43a5402ce75a95522677f77c619865d66b8c57ab).
+
+In a local run on Linux amd64 with Go 1.26.12, Everett confirmed the violation,
+exact replay reproduced it, and regression replay against the upstream fix
+passed. The example repository commits the finding artifacts and their full
+evidence under `.gosim/findings/`.
+
+| Test | What happened | Recorded assertion detail |
+| --- | --- | --- |
+| TestCancellation, seed 1 | Cancel the 10-unit waiter at the head, then request 1 | `large request canceled, 9 units available, acquire(1) returned context canceled` |
+
+## Reproduce the failure
+
+Use Linux amd64 with Go and a C compiler. The example pins the workload and CLI
+to the same Everett revision. The first build can take a while.
+
+```sh
+git clone https://github.com/jalsol/everett-checkout-example
+cd everett-checkout-example
+git checkout 037ec1c
+export GOWORK=off GOTOOLCHAIN=go1.26.12
+go test ./...
+GOBIN="$PWD/.gosim/bin" go install github.com/jalsol/everett/cmd/everett@v0.1.1-0.20261216183828-64438e3bf68e
+go mod download all
+everett=.gosim/bin/everett
+"$everett" fuzz --test TestCancellation --seeds 1-3 --runs 3 --wall 60s --format text
+```
+
+The plain test and the fuzz campaign both exit 1. The committed artifacts let
+you inspect and replay the finding without re-running the campaign:
+
+```sh
+"$everett" inspect .gosim/findings/everett-4095899878/finding-1.json
+"$everett" replay --mode exact .gosim/findings/everett-4095899878/finding-1.json
+```
+
+Exact replay exits 1. Look for `evaluations` and its `detail` field in the JSON.
+Keep new findings under `.gosim/` so they don't change the build identity.
+
+## Check the upstream fix
+
+From the same directory, apply the upstream fix and replay the saved artifact:
+
+```sh
+git apply upstream-fix.patch
+"$everett" replay --mode regression .gosim/findings/everett-4095899878/finding-1.json
+git apply -R upstream-fix.patch
+```
+
+Regression mode allows the changed build while keeping the test, seed, input
+decisions and property catalog. The saved case returns `satisfied` (exit 0) and
+`large request canceled, 9 units available, acquire(1) returned <nil>`.
+
+[Semaphore example](https://github.com/jalsol/everett-checkout-example) ·
 [User manual](docs/user-manual.md) ·
-[Checkout example](https://github.com/jalsol/everett-checkout-example)
+[Set up your own Go test](docs/user-manual.md#fuzz-an-ordinary-go-program)
 
 ## Fuzz a normal program
 
@@ -18,18 +75,6 @@ Write a normal top-level Go test that calls `scenario.RunWorkload`. The
 workload declares its property catalog and requests fuzzed values where it uses
 them. Everett supplies the input tape and simulation seed; it never synthesizes
 or reorders application calls.
-
-The checkout example includes the GoSim tool dependency, `gosim.json`, a
-single-threaded request-sequence workload, and an application-owned concurrent
-workload.
-
-```sh
-cd everett-checkout-example/harness
-../.gosim/bin/everett fuzz --test TestCartRequests --seeds 1-3 --runs 10 --wall 60s --format text
-```
-
-Keep findings under `.gosim/` or outside the workload module so generated files
-do not change GoSim's build identity. [Program fuzzing setup](docs/user-manual.md#fuzz-an-ordinary-go-program)
 
 ## Workflow
 
