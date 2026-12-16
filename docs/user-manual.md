@@ -21,11 +21,11 @@ together. The quick run uses the Everett Go SDK and ordinary Go concurrency.
 
 ```sh
 cd examples/collector
-GOTOOLCHAIN=go1.26.12 go run ./cmd/demo
+python3 run.py sdk
 ```
 
 For the full exploration and replay demo, use Linux amd64 with Git, Go, a C
-compiler, a POSIX shell, and Python 3. Everett uses Go 1.26.12 and GoSim v0.9.2
+compiler, and Python 3. Everett uses Go 1.26.12 and GoSim v0.9.2
 with the runtime-only `rt` feature in `gosim.json`. The first run can download
 the pinned toolchain and dependencies. Once the module cache is populated, the
 worker builds and runs with `GOPROXY=off`.
@@ -33,7 +33,7 @@ worker builds and runs with `GOPROXY=off`.
 Run the full demo from the example directory.
 
 ```sh
-./run.sh
+python3 run.py gosim
 ```
 
 The demo exercises the following cases and saves the JSON reports under

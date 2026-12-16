@@ -69,7 +69,7 @@ an empty history. Use Linux amd64 with a C compiler and Python 3.
 [Collector overlap example](../examples/collector/README.md)
 
 ```sh
-./examples/collector/run.sh
+python3 examples/collector/run.py gosim
 ```
 
 The corrected fixture exits 0 and records new transitions. The faulty fixture

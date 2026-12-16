@@ -14,11 +14,11 @@ that expectation with the final queue.
 
 From this directory, run the four cases with the Everett Go SDK and the
 pinned Go toolchain. The program prints the decisions, final queue, and
-property result. This run uses ordinary Go concurrency and needs only Go
-and the Everett checkout.
+property result. This run uses ordinary Go concurrency and needs Python 3,
+Go, and the Everett checkout. The Python runner checks all four printed outcomes.
 
-```sh
-GOTOOLCHAIN=go1.26.12 go run ./cmd/demo
+```text
+python3 run.py sdk
 ```
 
 The deliberate violation is part of the demonstration. The program exits 0
@@ -71,16 +71,18 @@ sequenceDiagram
 
 ## Discover and replay the failure in GoSim
 
-On Linux amd64 with a C compiler, POSIX shell, and Python 3, run the full
+On Linux amd64 with a C compiler and Python 3, run the full
 demo from this directory. It builds the pinned worker, gives Everett the
 two available choices, and starts discovery without a saved failing history.
 
-```sh
-./run.sh
+```text
+python3 run.py gosim
 ```
 
-The script checks the clean and faulty campaigns, an incomplete campaign,
-artifact inspection, and exact replay of the fault. It writes all reports
+The Python runner checks whether B remains in the final queue in each of the
+four simulated cases. It then
+checks the clean and faulty campaigns, an incomplete campaign, artifact
+inspection, and exact replay of the fault. It writes all reports
 and findings under `.gosim/demo/` at the checkout root. Start with
 `faulty.json` to find the saved artifact, or read `inspected.json` for the
 decisions and trace together.
