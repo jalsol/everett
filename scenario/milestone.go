@@ -1,0 +1,133 @@
+package scenario
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// Occurrence identifies a specific milestone on one operation.
+type Occurrence struct {
+	Operation ID
+	Name      string
+	Number    int
+}
+
+type Event struct {
+	Occurrence Occurrence
+	Sequence   uint64
+	Held       bool
+}
+
+type milestone struct {
+	event   Event
+	release chan struct{}
+}
+
+// EnableHolds applies to checkpoints announced after this call.
+func (r *Runner) EnableHolds(enabled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.holds = enabled
+}
+
+// Emit records a passive milestone.
+func (op *Operation) Emit(name string) error {
+	_, err := op.announce(name, false)
+	return err
+}
+
+// Checkpoint records a milestone and waits for release if holds are enabled.
+func (op *Operation) Checkpoint(name string) error {
+	release, err := op.announce(name, true)
+	if err != nil || release == nil {
+		return err
+	}
+	select {
+	case <-release:
+		return nil
+	case <-op.ctx.Done():
+		return op.ctx.Err()
+	}
+}
+
+func (op *Operation) announce(name string, cooperative bool) (<-chan struct{}, error) {
+	r := op.runner
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if name == "" {
+		return nil, errors.New("milestone requires a name")
+	}
+	if err := op.ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case <-op.done:
+		return nil, errors.New("operation already terminated")
+	default:
+	}
+	r.sequence++
+	entries := op.milestones[name]
+	entry := milestone{event: Event{
+		Occurrence: Occurrence{op.id, name, len(entries) + 1},
+		Sequence:   r.sequence,
+		Held:       cooperative && r.holds,
+	}}
+	if entry.event.Held {
+		entry.release = make(chan struct{})
+	}
+	op.milestones[name] = append(entries, entry)
+	close(op.changed)
+	op.changed = make(chan struct{})
+	return entry.release, nil
+}
+
+func (r *Runner) Await(ctx context.Context, op *Operation, name string, number int) (Event, error) {
+	if op == nil || op.runner != r || number <= 0 || name == "" {
+		return Event{}, errors.New("invalid milestone occurrence")
+	}
+	for {
+		r.mu.Lock()
+		entries := op.milestones[name]
+		if len(entries) >= number {
+			event := entries[number-1].event
+			r.mu.Unlock()
+			return event, nil
+		}
+		changed := op.changed
+		select {
+		case <-op.done:
+			r.mu.Unlock()
+			return Event{}, fmt.Errorf("operation terminated before %s occurrence %d", name, number)
+		default:
+		}
+		r.mu.Unlock()
+		select {
+		case <-changed:
+		case <-op.done:
+		case <-ctx.Done():
+			return Event{}, ctx.Err()
+		}
+	}
+}
+
+func (r *Runner) Release(op *Operation, occurrence Occurrence) error {
+	if op == nil || op.runner != r || op.id != occurrence.Operation || occurrence.Number <= 0 {
+		return errors.New("invalid hold occurrence")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	select {
+	case <-op.done:
+		return errors.New("operation already terminated")
+	default:
+	}
+	entries := op.milestones[occurrence.Name]
+	if len(entries) < occurrence.Number || entries[occurrence.Number-1].release == nil {
+		return errors.New("no active hold for occurrence")
+	}
+	entry := &entries[occurrence.Number-1]
+	close(entry.release)
+	entry.release = nil
+	return nil
+}

@@ -23,11 +23,13 @@ type Action struct {
 }
 
 type Runner struct {
-	mu      sync.Mutex
-	actions map[string]Action
-	machine string
-	epoch   uint64
-	next    uint64
+	mu       sync.Mutex
+	actions  map[string]Action
+	machine  string
+	epoch    uint64
+	next     uint64
+	holds    bool
+	sequence uint64
 }
 
 func New(machine string) *Runner {
@@ -49,11 +51,14 @@ func (r *Runner) Register(name string, action Action) error {
 
 // Operation exposes identity to work and holds the lifecycle observed by the runner.
 type Operation struct {
-	id     ID
-	runner *Runner
-	cancel context.CancelFunc
-	done   chan struct{}
-	result Result
+	ctx        context.Context
+	changed    chan struct{}
+	milestones map[string][]milestone
+	id         ID
+	runner     *Runner
+	cancel     context.CancelFunc
+	done       chan struct{}
+	result     Result
 }
 
 func (op *Operation) ID() ID { return op.id }
@@ -78,7 +83,7 @@ func (r *Runner) Start(name, argument string) (*Operation, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
 	r.next++
-	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, cancel: cancel, done: make(chan struct{})}
+	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, ctx: ctx, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), milestones: make(map[string][]milestone)}
 	r.mu.Unlock()
 	go func() {
 		defer cancel()
