@@ -45,6 +45,7 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 	if err != nil {
 		return testprotocol.WorkloadResponse{}, err
 	}
+	run.tape = newDecisionTape(request.Decisions, request.Mode, request.InputSeed)
 	response := testprotocol.WorkloadResponse{
 		Version:    testprotocol.WorkloadVersion,
 		Test:       request.Test,
@@ -58,10 +59,15 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		runErr := workload.Run(ctx, workloadContext)
 		if err := run.invalidErr(); err != nil {
 			response.Invalid = err.Error()
+		} else if err := run.finishTape(); err != "" {
+			response.Invalid = err
 		} else if runErr != nil {
 			response.Invalid = "workload returned error: " + runErr.Error()
 		}
 		run.finish()
+	}
+	if run.tape != nil {
+		response.Decisions = run.tape.recorded()
 	}
 	response.Evaluations = evaluationsToProtocol(run.evaluations)
 	response.Events = eventsToProtocol(run.events)

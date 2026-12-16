@@ -130,6 +130,7 @@ type workloadRun struct {
 	pauseStart  time.Duration
 	invalid     string
 	local       bool
+	tape        *decisionTape
 	start       time.Time
 	t           *testing.T
 	failures    []string

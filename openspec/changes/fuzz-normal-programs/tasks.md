@@ -4,7 +4,7 @@
 
 - [x] 1.1 Add the public workload entry point and context to `scenario`, declaring property catalogs and exposing input requests, assertion kinds, lifecycle events, setup markers, coverage points, guidance values and fault pause/resume controls. Verify with `go test ./scenario` tests for API validation and all five assertion kinds.
 - [x] 1.2 Implement the platform and local handlers behind the workload context. The platform handler reads the worker request and writes one bounded marked response; the local handler runs the workload once under ordinary `go test` and maps assertion failures to test failures. Verify a workload passes plain `go test` without Everett and returns the same evidence through the platform handler.
-- [ ] 1.3 Implement the ordered input-decision tape with typed integer, choice and byte requests, bootstrap tail generation for search runs, strict consumption for replay runs and environment seed independence. Verify tests cover record/replay equality, bounded mutation, sequence-length changes and tape exhaustion.
+- [x] 1.3 Implement the ordered input-decision tape with typed integer, choice and byte requests, bootstrap tail generation for search runs, strict consumption for replay runs and environment seed independence. Verify tests cover record/replay equality, bounded mutation, sequence-length changes and tape exhaustion.
 - [ ] 1.4 Extend `internal/testprotocol` with the versioned workload request and response, input decisions, property catalog, verdict evaluations, lifecycle/coverage/guidance evidence and fault profile. Verify invalid versions, missing fields and oversized or truncated frames are rejected before execution.
 
 ## 2. Simulated external worker and fuzz command
