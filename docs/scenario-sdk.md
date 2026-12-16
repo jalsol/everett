@@ -49,3 +49,17 @@ This example uses a queue snapshot and prints all three conditional outcomes.
 ```sh
 GOTOOLCHAIN=go1.26.12 go test ./scenario -run '^ExampleSafetyCheck$' -v
 ```
+
+## Collector overlap result
+
+With checkpoint holds enabled, the faulty collector lost B only when B was
+committed before the sync completed. The other ordering and both clean
+controls kept B. A fresh worker exactly reproduced the failing trace at
+simulation seed 1. The saved artifact retained 22 records, including the
+causal edge from batch preparation to release and the named preservation
+violation.
+
+With the same decisions and seed, the passive rerun kept B and the
+preservation check passed. For this run the failure depended on the
+controlled hold. The test retains the full controlled trace for replay.
+[Overlap replay test](../internal/replay/overlap_native_test.go)

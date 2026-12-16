@@ -39,3 +39,58 @@ func TestOverlapOrderings(t *testing.T) {
 		t.Fatalf("record B lost in %d combinations", losses)
 	}
 }
+
+func TestControlledOverlapReplays(t *testing.T) {
+	first, second := new(adapter), new(adapter)
+	run := func(driver *adapter, input Scenario) Artifact {
+		t.Helper()
+		result, err := driver.run(t, input, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	controlled := run(first, overlapScenario(true, true, collectB))
+	data, err := controlled.encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := decodeArtifact(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated := run(second, saved.Scenario)
+	if err := verifyExact(saved, repeated); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Expected.Verdicts[0].Property.Status != scenario.Violation {
+		t.Fatal("preservation failure was not exercised")
+	}
+	// Retain an explicit link from the release to preparation and the final trace.
+	var held uint64
+	released := false
+	for _, record := range saved.Expected.Records {
+		if record.Observation == nil || record.Observation.Event == nil {
+			continue
+		}
+		event := record.Observation.Event
+		if event.Occurrence.Name == overlap.Prepared && event.Held {
+			held = event.Sequence
+		}
+		if event.Kind == "release" && held != 0 && slices.Contains(event.Predecessors, held) {
+			released = true
+		}
+	}
+	if !released || saved.Expected.Records[len(saved.Expected.Records)-1].Observation.Kind != "final" {
+		t.Fatal("controlled artifact lost checkpoint causality or final evidence")
+	}
+	passive := run(second, overlapScenario(true, false, collectB))
+	for _, record := range passive.Expected.Records {
+		if record.Observation != nil && record.Observation.Event != nil && record.Observation.Event.Held {
+			t.Fatal("passive rerun emitted a held checkpoint")
+		}
+	}
+	t.Logf("overlap: controlled=%s passive=%s, retained_records=%d checksum=%s",
+		saved.Expected.Verdicts[0].Property.Status, passive.Expected.Verdicts[0].Property.Status,
+		len(saved.Expected.Records), saved.Expected.Checksum)
+}

@@ -20,7 +20,7 @@ Everett should discover both completion orders from the available actions, show 
 | 2. [Model overlapping actions](openspec/changes/model-overlapping-actions/proposal.md) | Can a small Go SDK coordinate concurrent work and distinguish a lost record from a stalled test? | [Design](openspec/changes/model-overlapping-actions/design.md) · [Actions](openspec/changes/model-overlapping-actions/specs/async-scenarios/spec.md) · [Properties](openspec/changes/model-overlapping-actions/specs/property-evaluation/spec.md) · [Tasks](openspec/changes/model-overlapping-actions/tasks.md) |
 | 3. [Explore scenario branches](openspec/changes/explore-scenario-branches/proposal.md) | Can Everett discover the failure without a supplied failing script and retain it as a CI regression? | [Design](openspec/changes/explore-scenario-branches/design.md) · [Search](openspec/changes/explore-scenario-branches/specs/scenario-exploration/spec.md) · [Regression](openspec/changes/explore-scenario-branches/specs/regression-workflow/spec.md) · [Tasks](openspec/changes/explore-scenario-branches/tasks.md) |
 
-The replay experiment is complete. The next change models overlapping actions in the Go SDK. Keep coverage-guided search accountable to a random baseline under equal budgets.
+The replay experiment and overlapping-actions SDK are complete. The next change explores scenario branches. Keep coverage-guided search accountable to a random baseline under equal budgets.
 
 ## Run the replay experiment
 
