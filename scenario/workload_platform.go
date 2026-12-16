@@ -72,16 +72,29 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		}
 	}
 	if response.Invalid == "" {
-		workloadContext := &WorkloadContext{run: run}
-		runErr := workload.Run(ctx, workloadContext)
-		if err := run.invalidErr(); err != nil {
+		nodes, err := startWorkloadNodes(ctx, workload.Nodes, request.Features)
+		if err != nil {
 			response.Invalid = err.Error()
-		} else if err := run.finishTape(); err != "" {
-			response.Invalid = err
-		} else if runErr != nil {
-			response.Invalid = "workload returned error: " + runErr.Error()
+		} else {
+			defer nodes.Close()
+			run.faults = newFaultController(run, request.FaultProfile, request.Seed, nodes, request.Features)
+			if run.faults != nil {
+				run.faults.start()
+			}
+			workloadContext := &WorkloadContext{run: run}
+			runErr := workload.Run(ctx, workloadContext)
+			if run.faults != nil {
+				run.faults.stop()
+			}
+			if err := run.invalidErr(); err != nil {
+				response.Invalid = err.Error()
+			} else if err := run.finishTape(); err != "" {
+				response.Invalid = err
+			} else if runErr != nil {
+				response.Invalid = "workload returned error: " + runErr.Error()
+			}
+			run.finish()
 		}
-		run.finish()
 	}
 	if run.tape != nil {
 		response.Decisions = run.tape.recorded()
@@ -91,6 +104,9 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 	response.Coverage = coverageToProtocol(run.coverage)
 	response.Guidance = guidanceToProtocol(run.guidance)
 	response.Pauses = pausesToProtocol(run.pauses)
+	if run.faults != nil {
+		response.Faults = faultsToProtocol(run.faults.faults())
+	}
 	return response, nil
 }
 
@@ -177,6 +193,10 @@ func pausesToProtocol(pauses []FaultPause) []testprotocol.FaultPause {
 		})
 	}
 	return result
+}
+
+func faultsToProtocol(faults []testprotocol.FaultInjection) []testprotocol.FaultInjection {
+	return faults
 }
 
 func validateNodeFaultTargets(profile testprotocol.FaultProfile, nodes []Node) error {

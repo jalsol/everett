@@ -17,7 +17,7 @@
 ## 3. Environment faults
 
 - [x] 3.1 Add the versioned fault profile to workload requests, campaign options and validation. Reject unknown classes and classes unsupported by the worker's enabled simulation features before running the workload, and record the resolved profile and actual injections. Verify profile-validation and unsupported-feature tests.
-- [ ] 3.2 Implement the simulated fault controller for network link latency/loss and partitions, node stop/crash/restart for declared machines, and filesystem crash, read-only and sync behavior. Derive timing and selection from the simulation seed and profile digest and record each injection's target and virtual interval. Verify repeated-seed fault histories match and exercised faults affect the program as configured.
+- [x] 3.2 Implement the simulated fault controller for network link latency/loss and partitions, node stop/crash/restart for declared machines, and filesystem crash, read-only and sync behavior. Derive timing and selection from the simulation seed and profile digest and record each injection's target and virtual interval. Verify repeated-seed fault histories match and exercised faults affect the program as configured.
 - [ ] 3.3 Implement fault pause/resume, reporting of faults still active during a pause, and user-defined Go fault hooks with error/panic classification as incomplete. Verify pause evidence, hook invocation records and hook-failure tests.
 - [ ] 3.4 Document fault classes, profile fields, supported limits and how unsupported classes are rejected. Verify the documentation names the simulator requirements for node and filesystem faults.
 

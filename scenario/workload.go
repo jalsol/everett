@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -33,8 +34,9 @@ type Property struct {
 
 // Node is an additional simulated machine the workload owns.
 type Node struct {
-	Name string
-	Run  func(context.Context) error
+	Name    string
+	Address string
+	Run     func(context.Context) error
 }
 
 // Workload is an ordinary Go program evaluated under Everett or plain go test.
@@ -131,6 +133,7 @@ type workloadRun struct {
 	invalid     string
 	local       bool
 	tape        *decisionTape
+	faults      *faultController
 	start       time.Time
 	t           *testing.T
 	failures    []string
@@ -182,6 +185,12 @@ func validateWorkload(workload Workload) error {
 		}
 		if nodes[node.Name] {
 			return fmt.Errorf("duplicate workload node %q", node.Name)
+		}
+		if node.Address != "" {
+			address, err := netip.ParseAddr(node.Address)
+			if err != nil || !address.Is4() {
+				return fmt.Errorf("workload node %q needs an IPv4 address", node.Name)
+			}
 		}
 		nodes[node.Name] = true
 	}
@@ -410,7 +419,12 @@ func (r *workloadRun) activeFaults() []string {
 
 // activeInjected is replaced by the fault controller build. With no controller
 // no fault is active during a pause.
-func (r *workloadRun) activeInjected() []string { return nil }
+func (r *workloadRun) activeInjected() []string {
+	if r.faults == nil {
+		return nil
+	}
+	return r.faults.activeNames()
+}
 
 // AddFaultHook registers a Go hook for the seeded fault controller.
 func (c *WorkloadContext) AddFaultHook(name string, hook func() error) {
@@ -433,9 +447,10 @@ func (r *workloadRun) finish() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.paused {
-		if r.invalid == "" {
-			r.invalid = "faults remained paused at the end of the workload"
-		}
+		r.paused = false
+		r.pauses = append(r.pauses, FaultPause{
+			Start: r.pauseStart, End: r.elapsed(), Active: r.activeFaults(),
+		})
 	}
 	var failures []string
 	for _, evaluation := range r.evaluations {
