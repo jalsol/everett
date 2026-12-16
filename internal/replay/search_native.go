@@ -13,6 +13,7 @@ type SearchOptions struct {
 	Input          Scenario
 	SimulationSeed int64
 	CampaignSeed   uint64
+	Policy         Policy
 	Runs           int
 	Depth          int
 	WallTime       time.Duration
@@ -35,24 +36,32 @@ type Candidate struct {
 }
 
 type Campaign struct {
-	Histories  []History
-	Remaining  []Candidate
-	Runs       int
-	Exhaustive bool
-	Stop       string
-	Elapsed    time.Duration
-	Coverage   Coverage
+	Histories      []History
+	Remaining      []Candidate
+	Runs           int
+	Exhaustive     bool
+	Stop           string
+	Elapsed        time.Duration
+	Coverage       Coverage
+	Policy         Policy
+	CampaignSeed   uint64
+	SimulationSeed int64
 }
 
 func explore(ctx context.Context, run historyRunner, options SearchOptions) (result Campaign, err error) {
 	if options.Runs < 1 || options.Depth < 0 || options.WallTime <= 0 || options.Input.Overlap == nil {
 		return Campaign{}, fmt.Errorf("search needs an overlap fixture and valid run, depth, and wall-time limits")
 	}
+	if options.Policy != Uniform && options.Policy != Guided {
+		return Campaign{}, fmt.Errorf("unknown policy %q", options.Policy)
+	}
+	policy := policyState{policy: options.Policy, random: newPolicyRandom(options.CampaignSeed)}
 	started := time.Now()
 	defer func() { result.Elapsed = time.Since(started) }()
 	ctx, cancel := context.WithTimeout(ctx, options.WallTime)
 	defer cancel()
-	result = Campaign{Remaining: []Candidate{{ID: "root"}}}
+	result = Campaign{Remaining: []Candidate{{ID: "root"}}, Policy: options.Policy,
+		CampaignSeed: options.CampaignSeed, SimulationSeed: options.SimulationSeed}
 	rejected := false
 	var indexCoverage coverageIndex
 	defer func() { result.Coverage = indexCoverage.totals() }()
@@ -63,13 +72,19 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 		case result.Runs == options.Runs:
 			result.Stop = "run-limit"
 		}
-		index := slices.IndexFunc(result.Remaining, func(c Candidate) bool { return c.Depth <= options.Depth })
-		if result.Stop == "" && index < 0 {
+		var eligible []int
+		for index, candidate := range result.Remaining {
+			if candidate.Depth <= options.Depth {
+				eligible = append(eligible, index)
+			}
+		}
+		if result.Stop == "" && len(eligible) == 0 {
 			result.Stop = "depth-limit"
 		}
 		if result.Stop != "" {
 			break
 		}
+		index := policy.selectCandidate(eligible, result.Remaining, result.Histories, indexCoverage)
 		next := result.Remaining[index]
 		history := History{ID: next.ID}
 		input := options.Input

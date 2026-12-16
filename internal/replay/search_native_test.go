@@ -39,7 +39,7 @@ func modelRun(_ context.Context, input Scenario, seed int64) (Artifact, error) {
 
 func searchOptions(runs int) SearchOptions {
 	return SearchOptions{Input: Scenario{Version: artifactVersion, Overlap: &OverlapConfig{Holds: true}},
-		SimulationSeed: 17, CampaignSeed: 9, Runs: runs, Depth: 2, WallTime: time.Second}
+		SimulationSeed: 17, CampaignSeed: 9, Policy: Guided, Runs: runs, Depth: 2, WallTime: time.Second}
 }
 
 func TestSearchHistories(t *testing.T) {
@@ -55,7 +55,10 @@ func TestSearchHistories(t *testing.T) {
 	if !first.Exhaustive || len(first.Histories) != 5 {
 		t.Fatalf("unexpected campaign: %+v", first)
 	}
-	left, right := first.Histories[3], first.Histories[4]
+	complete := slices.DeleteFunc(slices.Clone(first.Histories), func(history History) bool {
+		return history.Artifact.Expected.Frontier
+	})
+	left, right := complete[0], complete[1]
 	if left.Parent == right.Parent || left.ID == right.ID ||
 		!slices.Equal(left.Artifact.Expected.Records[len(left.Artifact.Expected.Records)-1].Observation.Records,
 			right.Artifact.Expected.Records[len(right.Artifact.Expected.Records)-1].Observation.Records) {
@@ -73,7 +76,9 @@ func TestSearchRejectsFalseSibling(t *testing.T) {
 	}
 	report, err := explore(t.Context(), drift, searchOptions(5))
 	if err != nil || report.Exhaustive || len(report.Histories) != 4 ||
-		!strings.Contains(report.Histories[1].Rejection, "record 1") {
+		!slices.ContainsFunc(report.Histories, func(h History) bool {
+			return h.ID == "root/"+collectB && strings.Contains(h.Rejection, "record 1")
+		}) {
 		t.Fatalf("false sibling accepted or discarded without evidence: %+v, %v", report, err)
 	}
 }
