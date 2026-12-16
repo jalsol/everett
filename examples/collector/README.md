@@ -99,3 +99,10 @@ B collected after the first sync.   Follow-up sent [B]
 [Native demo](main.go) · [Collector source](product/collector.go)
 
 [How the harness controls the peer](../../internal/replay/collectorscenario/session.go) · [Verify the product fix](../../docs/user-manual.md#verify-the-collector-correction-across-two-builds)
+
+## Fuzz an ordinary program
+
+The collector example above uses Everett's explicit action-order scenario API.
+For an ordinary Go program, call `scenario.RunWorkload` from a top-level test,
+add GoSim's tool dependency and `gosim.json` to the module, and run
+`everett fuzz` from that module. [Program fuzzing setup](../../docs/user-manual.md#fuzz-an-ordinary-go-program)

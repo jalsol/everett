@@ -12,7 +12,7 @@
 - [x] 2.1 Generalize the GoSim worker build and lookup path for an external Go test package. Validate the module's GoSim tool dependency and configuration, resolve the package and test, and return actionable setup errors. Verify against a temporary external module that imports a standard-library-only product package.
 - [x] 2.2 Run a selected test once per simulation seed in a fresh GoSim worker, pass the workload request through the bounded environment value, capture the marked response and record build, toolchain, features, seed and replay identity. Verify same-seed runs reproduce schedule and evidence, different seeds can vary scheduling, and a timeout or missing final frame is incomplete rather than a violation.
 - [x] 2.3 Add the `everett fuzz` command with test/package selection, seed range, run and wall budgets, output directory and report format options. Verify CLI argument validation and a small campaign through `cmd/everett` tests.
-- [ ] 2.4 Document the new command and the workload module's GoSim setup in `docs/user-manual.md` and the relevant example documentation. Verify the documented setup and command work from a clean temporary module.
+- [x] 2.4 Document the new command and the workload module's GoSim setup in `docs/user-manual.md` and the relevant example documentation. Verify the documented setup and command work from a clean temporary module.
 
 ## 3. Environment faults
 

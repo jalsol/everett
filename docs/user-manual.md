@@ -207,6 +207,75 @@ the registered actions. For overlap within an action, use the SDK below to
 control a checkpoint. You can inspect a saved finding, replay it exactly on
 the same build, or replay it in regression mode after a fix.
 
+## Fuzz an ordinary Go program
+
+Everett can run a normal top-level Go test as a simulated workload. The test
+keeps its own control flow and concurrency; Everett chooses only its inputs and
+environment. A workload calls `scenario.RunWorkload`, declares its property
+catalog and requests input values where it uses them.
+
+Set up the workload module with GoSim. Run these commands from the module
+root; the first command records GoSim's tool dependencies so the worker build
+can find them.
+
+```sh
+go get github.com/neria-cloud/gosim@v0.9.2
+go get -tool github.com/neria-cloud/gosim/cmd/gosim@v0.9.2
+go get github.com/jalsol/everett/scenario@v0.1.0
+```
+
+Add `gosim.json` next to the module's `go.mod`:
+
+```json
+{"schema": 2, "features": ["rt"], "simulation_os": "linux"}
+```
+
+The feature list is part of the worker identity. `rt` is required; add `fs`
+and `net` only when the workload uses simulated filesystems or networks.
+
+Place the workload in a top-level test:
+
+```go
+func TestCharge(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "charged", Kind: scenario.Always}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			cart := NewCart(100)
+			cart.ApplyDiscount(ctx.Int(1, 50))
+			cart.Checkout()
+			ctx.Always("charged", cart.Charged() == cart.Total())
+			return nil
+		},
+	})
+}
+```
+
+Plain `go test` runs the workload once with local values. Under Everett,
+`everett fuzz` builds the GoSim worker, runs one fresh simulated process per
+candidate and records the input decisions and evidence.
+
+```sh
+everett fuzz --test TestCharge --seeds 1-3 --runs 10 --wall 30s --format text
+```
+
+| Flag | Default | Use |
+| --- | --- | --- |
+| `--test` |  | Select one top-level Go test registered with `scenario.RunWorkload`. |
+| `--package` | `.` | Select the package containing the test. |
+| `--seeds` | `1` | Simulation seeds or ranges separated by commas, such as `1-5,9`. |
+| `--runs` | `5` | Cap worker runs. |
+| `--wall` | `5s` | Cap campaign wall time. |
+| `--campaign-seed` | `1` | Seed host search choices and, by default, input decisions. |
+| `--input-seed` | `0` | Override the independent input-decision seed. |
+| `--policy` | `guided` | Use `guided` or `uniform` run selection. |
+| `--format` | `json` | Use `text` for a short report or `trace` for detailed output. |
+| `--output` | `.gosim/findings` | Choose where retained findings are stored. |
+
+The worker module must declare GoSim's tool dependency and configuration.
+Everett reports a setup error naming the missing `go.mod` tool statement or
+`gosim.json` field before it executes the workload. The product package itself
+does not need Everett or GoSim imports; only the test harness calls the SDK.
+
 ## Use the Go SDK
 
 Import `github.com/jalsol/everett/scenario` to build scenarios in Go tests.
