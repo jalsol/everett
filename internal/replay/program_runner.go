@@ -146,19 +146,20 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 		return ProgramResult{}, fmt.Errorf("incomplete worker run: %s", response.Invalid)
 	}
 	program := ProgramRun{
-		Version:     programArtifactVersion,
-		Test:        w.Target,
-		Seed:        request.Seed,
-		InputSeed:   request.InputSeed,
-		Mode:        request.Mode,
-		Decisions:   response.Decisions,
-		Properties:  response.Properties,
-		Evaluations: response.Evaluations,
-		Events:      response.Events,
-		Coverage:    response.Coverage,
-		Guidance:    response.Guidance,
-		Pauses:      response.Pauses,
-		Faults:      response.Faults,
+		Version:      programArtifactVersion,
+		Test:         w.Target,
+		Seed:         request.Seed,
+		InputSeed:    request.InputSeed,
+		Mode:         request.Mode,
+		Decisions:    response.Decisions,
+		Properties:   response.Properties,
+		Evaluations:  response.Evaluations,
+		Events:       response.Events,
+		Coverage:     response.Coverage,
+		Guidance:     response.Guidance,
+		Pauses:       response.Pauses,
+		FaultProfile: response.FaultProfile,
+		Faults:       response.Faults,
 	}
 	program.Checksum = program.checksum()
 	identity := Identity{

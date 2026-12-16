@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jalsol/everett/internal/testprotocol"
@@ -53,6 +54,17 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 	}
 	if !sameCatalog(request.Properties, response.Properties) {
 		response.Invalid = "workload property catalog does not match the requested catalog"
+	}
+	if request.FaultProfile != nil {
+		resolved := *request.FaultProfile // FaultProfile is an error-reporting value.
+		response.FaultProfile = &resolved
+		if err := request.FaultProfile.ValidateFeatures(request.Features); err != nil {
+			response.Invalid = err.Error()
+		} else if err := validateNodeFaultTargets(*request.FaultProfile, workload.Nodes); err != nil {
+			response.Invalid = err.Error()
+		}
+	} else {
+		response.FaultProfile = &testprotocol.FaultProfile{Version: testprotocol.FaultProfileVersion}
 	}
 	if response.Invalid == "" {
 		if err := setWorkloadTimeout(); err != nil {
@@ -167,6 +179,20 @@ func pausesToProtocol(pauses []FaultPause) []testprotocol.FaultPause {
 	return result
 }
 
-func formatCatalog(properties []testprotocol.Property) string {
-	return fmt.Sprintf("%d properties", len(properties))
+func validateNodeFaultTargets(profile testprotocol.FaultProfile, nodes []Node) error {
+	declared := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
+		declared[node.Name] = true
+	}
+	for _, class := range profile.Classes {
+		if !strings.HasPrefix(class.Class, "node-") && !strings.HasPrefix(class.Class, "filesystem-") {
+			continue
+		}
+		for _, target := range class.Targets {
+			if !declared[target] {
+				return fmt.Errorf("%s target %q is not a declared workload machine", class.Class, target)
+			}
+		}
+	}
+	return nil
 }

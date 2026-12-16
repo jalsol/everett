@@ -97,11 +97,6 @@ type FaultInjection struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
-// FaultProfile is extended by the environment-fault work.
-type FaultProfile struct {
-	Version int `json:"version"`
-}
-
 type WorkloadRequest struct {
 	Version      int           `json:"version"`
 	Test         string        `json:"test"`
@@ -110,21 +105,23 @@ type WorkloadRequest struct {
 	Mode         string        `json:"mode"`
 	Properties   []Property    `json:"properties,omitempty"`
 	Decisions    []Decision    `json:"decisions,omitempty"`
+	Features     []string      `json:"features,omitempty"`
 	FaultProfile *FaultProfile `json:"fault_profile,omitempty"`
 }
 
 type WorkloadResponse struct {
-	Version     int              `json:"version"`
-	Test        string           `json:"test"`
-	Properties  []Property       `json:"properties"`
-	Decisions   []Decision       `json:"decisions,omitempty"`
-	Evaluations []Evaluation     `json:"evaluations,omitempty"`
-	Events      []LifecycleEvent `json:"events,omitempty"`
-	Coverage    []CoveragePoint  `json:"coverage,omitempty"`
-	Guidance    []GuidanceValue  `json:"guidance,omitempty"`
-	Pauses      []FaultPause     `json:"pauses,omitempty"`
-	Faults      []FaultInjection `json:"faults,omitempty"`
-	Invalid     string           `json:"invalid,omitempty"`
+	Version      int              `json:"version"`
+	Test         string           `json:"test"`
+	Properties   []Property       `json:"properties"`
+	Decisions    []Decision       `json:"decisions,omitempty"`
+	Evaluations  []Evaluation     `json:"evaluations,omitempty"`
+	Events       []LifecycleEvent `json:"events,omitempty"`
+	Coverage     []CoveragePoint  `json:"coverage,omitempty"`
+	Guidance     []GuidanceValue  `json:"guidance,omitempty"`
+	Pauses       []FaultPause     `json:"pauses,omitempty"`
+	FaultProfile *FaultProfile    `json:"fault_profile,omitempty"`
+	Faults       []FaultInjection `json:"faults,omitempty"`
+	Invalid      string           `json:"invalid,omitempty"`
 }
 
 func decodeStrict(data []byte, dst any) error {
@@ -189,6 +186,16 @@ func (r WorkloadRequest) Validate() error {
 	}
 	if totalBytes > MaxWorkloadByteLength {
 		return fmt.Errorf("workload byte decisions exceed %d bytes", MaxWorkloadByteLength)
+	}
+	for _, feature := range r.Features {
+		if feature != "rt" && feature != "fs" && feature != "net" {
+			return fmt.Errorf("workload request has unknown feature %q", feature)
+		}
+	}
+	if r.FaultProfile != nil {
+		if err := r.FaultProfile.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -314,6 +321,19 @@ func (r WorkloadResponse) Validate() error {
 	for i, pause := range r.Pauses {
 		if pause.StartNS < 0 || pause.EndNS < pause.StartNS {
 			return fmt.Errorf("pauses[%d] has invalid interval", i)
+		}
+	}
+	for i, injection := range r.Faults {
+		if injection.Class == "" || !validFaultClass(injection.Class) {
+			return fmt.Errorf("faults[%d] has unknown class %q", i, injection.Class)
+		}
+		if injection.EndNS < injection.StartNS {
+			return fmt.Errorf("faults[%d] has invalid interval", i)
+		}
+	}
+	if r.FaultProfile != nil {
+		if err := r.FaultProfile.Validate(); err != nil {
+			return err
 		}
 	}
 	return nil

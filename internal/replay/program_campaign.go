@@ -24,6 +24,7 @@ type ProgramRequest struct {
 	InputSeed    uint64
 	Output       string
 	Policy       Policy
+	FaultProfile *testprotocol.FaultProfile
 }
 
 type ProgramHistory struct {
@@ -95,6 +96,11 @@ func RunProgram(ctx context.Context, request Request) (Summary, error) {
 	}
 	if options.Output != "" {
 		if err := os.MkdirAll(options.Output, 0o755); err != nil {
+			return Summary{}, err
+		}
+	}
+	if options.FaultProfile != nil {
+		if err := options.FaultProfile.ValidateFeatures(worker.Identity.Features); err != nil {
 			return Summary{}, err
 		}
 	}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jalsol/everett/internal/replay"
+	"github.com/jalsol/everett/internal/testprotocol"
 )
 
 const collectorScenario = "collector"
@@ -71,6 +72,7 @@ func dispatch(args []string) (replay.Summary, string) {
 		flags.DurationVar(&program.WallTime, "wall", 5*time.Second, "maximum campaign time")
 		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and input seed")
 		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "input decision seed (default campaign seed)")
+		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
 		if err := flags.Parse(args[1:]); err != nil {
 			return invalid(err)
 		}
@@ -92,6 +94,17 @@ func dispatch(args []string) (replay.Summary, string) {
 			return invalid(err)
 		}
 		program.Output = output
+		if *faultProfilePath != "" {
+			data, err := os.ReadFile(*faultProfilePath)
+			if err != nil {
+				return invalid(err)
+			}
+			profile, err := testprotocol.DecodeFaultProfile(data)
+			if err != nil {
+				return invalid(err)
+			}
+			program.FaultProfile = &profile
+		}
 		request.Program = &program
 	case "inspect":
 		if len(args) != 2 {

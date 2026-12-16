@@ -267,3 +267,38 @@ func TestInputDecisionMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestFaultProfileRejectedBeforeWorkload(t *testing.T) {
+	called := false
+	workload := Workload{
+		Properties: []Property{{ID: "p", Kind: Always}},
+		Run: func(context.Context, *WorkloadContext) error {
+			called = true
+			return nil
+		},
+	}
+	profile := testprotocol.FaultProfile{
+		Version: testprotocol.FaultProfileVersion,
+		Classes: []testprotocol.FaultClass{{Class: testprotocol.FaultNetworkPartition, Targets: []string{"10.0.0.1->10.0.0.2"}}},
+	}
+	request := testprotocol.WorkloadRequest{
+		Version: testprotocol.WorkloadVersion, Test: "TestFaultProfileRejectedBeforeWorkload",
+		Mode: testprotocol.ModeSearch, Features: []string{"rt"}, FaultProfile: &profile,
+	}
+	response, err := executeWorkloadPlatform(context.Background(), workload, request)
+	if err != nil || response.Invalid == "" || !strings.Contains(response.Invalid, "net") {
+		t.Fatalf("unsupported feature profile: %+v, %v", response, err)
+	}
+	if called {
+		t.Fatal("workload ran after an unsupported profile")
+	}
+	request.Features = []string{"rt", "net"}
+	request.FaultProfile = &testprotocol.FaultProfile{
+		Version: testprotocol.FaultProfileVersion,
+		Classes: []testprotocol.FaultClass{{Class: testprotocol.FaultNodeStop, Targets: []string{"missing"}}},
+	}
+	response, err = executeWorkloadPlatform(context.Background(), workload, request)
+	if err != nil || response.Invalid == "" || !strings.Contains(response.Invalid, "declared") {
+		t.Fatalf("undeclared node target: %+v, %v", response, err)
+	}
+}

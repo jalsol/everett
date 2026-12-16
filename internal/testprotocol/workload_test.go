@@ -157,3 +157,55 @@ func TestWorkloadDecisionGenerationAndMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestFaultProfileValidation(t *testing.T) {
+	valid := FaultProfile{
+		Version: FaultProfileVersion,
+		Classes: []FaultClass{
+			{Class: FaultNetworkPartition, Targets: []string{"10.0.0.1->10.0.0.2"}, Rate: 0.5, MinDurationNS: 1, MaxDurationNS: 2},
+			{Class: FaultNodeCrash, Targets: []string{"node-1"}},
+			{Class: FaultFilesystemReadOnly, Targets: []string{"node-1"}, Rate: 1},
+			{Class: FaultHook, Targets: []string{"custom"}},
+		},
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := valid.ValidateFeatures([]string{"rt", "fs", "net"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{FaultNetworkPartition, FaultNetworkLoss, FaultNetworkDelay} {
+		profile := FaultProfile{Version: FaultProfileVersion, Classes: []FaultClass{{Class: class, Targets: []string{"10.0.0.1->10.0.0.2"}}}}
+		if err := profile.ValidateFeatures([]string{"rt"}); err == nil || !strings.Contains(err.Error(), "net") {
+			t.Fatalf("%s accepted without net: %v", class, err)
+		}
+	}
+	for _, class := range []string{FaultFilesystemCrash, FaultFilesystemReadOnly, FaultFilesystemSync} {
+		profile := FaultProfile{Version: FaultProfileVersion, Classes: []FaultClass{{Class: class, Targets: []string{"node-1"}}}}
+		if err := profile.ValidateFeatures([]string{"rt"}); err == nil || !strings.Contains(err.Error(), "fs") {
+			t.Fatalf("%s accepted without fs: %v", class, err)
+		}
+	}
+	for i, profile := range []FaultProfile{
+		{Version: 2},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: "unknown"}}},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultHook}, {Class: FaultHook}}},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultNetworkDelay, Targets: []string{"10.0.0.1->10.0.0.2"}, Rate: 2}}},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultNetworkDelay, Targets: []string{"bad"}}}},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultNodeStop}}},
+		{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultFilesystemSync, Targets: []string{"n"}, FailProbability: -1}}},
+	} {
+		if err := profile.Validate(); err == nil {
+			t.Fatalf("case %d should be invalid: %+v", i, profile)
+		}
+	}
+	if _, err := DecodeFaultProfile([]byte(`{"version":1,"classes":[{"class":"hook"}],"extra":1}`)); err == nil {
+		t.Fatal("unknown field was accepted")
+	}
+	if _, err := DecodeFaultProfile(bytes.Repeat([]byte{' '}, MaxFaultProfileBytes+1)); err == nil {
+		t.Fatal("oversized profile was accepted")
+	}
+	if valid.Digest() == (FaultProfile{Version: FaultProfileVersion}).Digest() {
+		t.Fatal("profile digest did not change with profile")
+	}
+}
