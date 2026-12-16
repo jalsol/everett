@@ -22,6 +22,7 @@ type Request struct {
 	Output            string
 	Search            SearchOptions
 	ReductionAttempts int
+	Program           *ProgramRequest
 }
 
 type FindingReport struct {
@@ -59,18 +60,19 @@ type CampaignReport struct {
 }
 
 type Summary struct {
-	Version      int                   `json:"version"`
-	Command      string                `json:"command"`
-	Mode         string                `json:"mode,omitempty"`
-	Result       string                `json:"result"`
-	ExitCode     int                   `json:"exit_code"`
-	Error        string                `json:"error,omitempty"`
-	Campaign     *CampaignReport       `json:"campaign,omitempty"`
-	PeerEvidence *overlap.PeerEvidence `json:"peer_evidence,omitempty"`
-	Artifact     *Artifact             `json:"artifact,omitempty"`
-	Findings     []FindingReport       `json:"findings,omitempty"`
-	Verdicts     []Verdict             `json:"verdicts,omitempty"`
-	Required     []string              `json:"required,omitempty"`
+	Version      int                    `json:"version"`
+	Command      string                 `json:"command"`
+	Mode         string                 `json:"mode,omitempty"`
+	Result       string                 `json:"result"`
+	ExitCode     int                    `json:"exit_code"`
+	Error        string                 `json:"error,omitempty"`
+	Campaign     *CampaignReport        `json:"campaign,omitempty"`
+	PeerEvidence *overlap.PeerEvidence  `json:"peer_evidence,omitempty"`
+	Artifact     *Artifact              `json:"artifact,omitempty"`
+	Findings     []FindingReport        `json:"findings,omitempty"`
+	Verdicts     []Verdict              `json:"verdicts,omitempty"`
+	Required     []string               `json:"required,omitempty"`
+	Program      *ProgramCampaignReport `json:"program,omitempty"`
 }
 
 func NewSummary(command string, code int, reason string) Summary {

@@ -41,7 +41,7 @@ func main() {
 func dispatch(args []string) (replay.Summary, string) {
 	format := "json"
 	if len(args) == 0 {
-		return replay.NewSummary("", 2, "usage: everett explore|inspect|replay"), format
+		return replay.NewSummary("", 2, "usage: everett explore|fuzz|inspect|replay"), format
 	}
 	command := args[0]
 	request := replay.Request{Command: command}
@@ -51,6 +51,48 @@ func dispatch(args []string) (replay.Summary, string) {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch command {
+	case "fuzz":
+		var program replay.ProgramRequest
+		test := flags.String("test", "", "top-level Go test that calls scenario.RunWorkload")
+		pkg := flags.String("package", "", "Go package containing --test (default current package)")
+		seedSpec := flags.String("seeds", "1", "simulation seeds or ranges, for example 1-5,9")
+		flags.Func("format", "output format: json, text, or trace", func(value string) error {
+			switch value {
+			case "json", "text", "trace":
+				format = value
+				return nil
+			default:
+				return fmt.Errorf("unknown output format %q (use json, text, or trace)", value)
+			}
+		})
+		policy := flags.String("policy", "guided", "uniform or guided")
+		flags.StringVar(&program.Output, "output", ".gosim/findings", "directory for retained evidence")
+		flags.IntVar(&program.Runs, "runs", 5, "maximum worker runs")
+		flags.DurationVar(&program.WallTime, "wall", 5*time.Second, "maximum campaign time")
+		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and input seed")
+		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "input decision seed (default campaign seed)")
+		if err := flags.Parse(args[1:]); err != nil {
+			return invalid(err)
+		}
+		if flags.NArg() != 0 || *test == "" || program.Runs <= 0 || program.WallTime <= 0 {
+			return invalid(errors.New("fuzz requires --test and positive --runs and --wall limits"))
+		}
+		seeds, err := replay.ParseSimulationSeeds(*seedSpec)
+		if err != nil {
+			return invalid(err)
+		}
+		program.Seeds = seeds
+		program.Project = replay.ProjectTest{Package: *pkg, Name: *test}
+		program.Policy = replay.Policy(*policy + "-v1")
+		if program.Policy != replay.Uniform && program.Policy != replay.Guided {
+			return invalid(fmt.Errorf("unknown policy %q", *policy))
+		}
+		output, err := filepath.Abs(program.Output)
+		if err != nil {
+			return invalid(err)
+		}
+		program.Output = output
+		request.Program = &program
 	case "inspect":
 		if len(args) != 2 {
 			return invalid(errors.New("usage: everett inspect ARTIFACT"))
@@ -133,6 +175,9 @@ func dispatch(args []string) (replay.Summary, string) {
 func invoke(request replay.Request) (replay.Summary, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	if request.Command == "fuzz" {
+		return replay.RunProgram(ctx, request)
+	}
 	project := request.Search.Input.Project
 	if request.Command == "replay" {
 		inspection := replay.Inspect(request.Artifact)

@@ -11,6 +11,17 @@ import (
 
 func renderExploration(summary replay.Summary, executable string, trace bool) string {
 	var out strings.Builder
+	if summary.Program != nil {
+		fmt.Fprintf(&out, "Program: %s in %s\n", summary.Program.Project.Name, summary.Program.Project.Package)
+		fmt.Fprintf(&out, "Runs: %d (stop: %s, remaining: %d)\n", summary.Program.Runs, summary.Program.Stop, summary.Program.Remaining)
+		for _, history := range summary.Program.Histories {
+			if history.Error != "" {
+				fmt.Fprintf(&out, "  seed %d incomplete: %s\n", history.Seed, history.Error)
+				continue
+			}
+			fmt.Fprintf(&out, "  seed %d: %d decisions, %d evaluations\n", history.Seed, len(history.Decisions), len(history.Evaluations))
+		}
+	}
 	if summary.Campaign != nil {
 		if project := summary.Campaign.Project; project != nil {
 			fmt.Fprintf(&out, "Scenario: %s in %s\n", project.Name, project.Package)
