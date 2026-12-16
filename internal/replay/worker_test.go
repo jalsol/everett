@@ -3,9 +3,12 @@
 package replay
 
 import (
+	"encoding/json"
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/neria-cloud/gosim/rt"
 )
@@ -17,10 +20,54 @@ func TestWorker(t *testing.T) {
 }
 
 func TestCollectorWorker(t *testing.T) {
-	order := os.Getenv(collectorOrderEnv)
-	if order != commitFirst && order != ackFirst {
-		t.Fatalf("invalid collector completion order %q", order)
+	scenario, err := decodeScenario([]byte(os.Getenv(scenarioEnv)))
+	if err != nil {
+		t.Fatal(err)
 	}
-	initial, final, preserved := runCollector(order)
-	slog.Info("everett.collector", "initial", initial, "final", final, preservationCheck, preserved)
+	start := time.Now()
+	sequence := 0
+	emit := func(value frame) {
+		sequence++
+		value.Sequence = sequence
+		if value.Record != nil {
+			value.Record.Sequence = sequence
+			value.Record.VirtualNS = time.Since(start).Nanoseconds()
+		}
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slog.Info(eventTag, "frame", string(data))
+	}
+	record := func(kind string, records []string) {
+		emit(frame{Record: &Record{Observation: &Observation{Kind: kind, Records: records}}})
+	}
+
+	c := collector{pending: []string{scenario.Fixture.BatchRecord}}
+	batch := slices.Clone(c.pending)
+	record("batch-prepared", c.pending)
+	for i, decision := range scenario.Decisions {
+		choices := []string{ackFirst, commitFirst}
+		if i+1 < maxDecisions {
+			choices = append(choices, observe)
+		}
+		emit(frame{Record: &Record{Boundary: &Boundary{ID: i + 1, Choices: choices}}})
+		emit(frame{Record: &Record{Chosen: &decision}})
+		if decision.Action == observe {
+			time.Sleep(time.Millisecond)
+			record("pending", c.pending)
+			continue
+		}
+		c.complete(batch, decision, record)
+	}
+	record("final", c.pending)
+	info := rt.Info()
+	emit(frame{Terminal: &terminal{
+		Identity: Identity{
+			TestID: workerTestID, BuildDigest: info.BuildDigest, ReplayRevision: info.ReplayRevision,
+			Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
+			Features: info.Features, FixtureDigest: scenario.Fixture.digest(), Seed: info.Seed,
+		},
+		Verdicts: []Verdict{{Name: preservationCheck, Exercised: true, Passed: slices.Contains(c.pending, scenario.Fixture.NewRecord)}},
+	}})
 }

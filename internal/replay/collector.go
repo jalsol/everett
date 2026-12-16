@@ -1,5 +1,11 @@
 package replay
 
+const (
+	preservationCheck = "preserve-unacknowledged-record"
+	commitFirst       = "commit-first"
+	ackFirst          = "ack-first"
+)
+
 type collector struct {
 	pending []string
 }
@@ -11,37 +17,27 @@ func (c *collector) acknowledge(batch []string) {
 	}
 }
 
-const collectorOrderEnv = "EVERETT_COLLECTOR_ORDER"
-const preservationCheck = "preserve-unacknowledged-record"
-const (
-	commitFirst = "commit-first"
-	ackFirst    = "ack-first"
-)
-
-func runCollector(order string) (initial, final string, preserved bool) {
-	c := collector{pending: []string{"A"}}
-	batch := append([]string(nil), c.pending...)
-	initial = c.pending[0]
+func (c *collector) complete(batch []string, decision Decision, record func(string, []string)) {
 	commit, committed := make(chan struct{}), make(chan struct{})
 	go func() {
 		<-commit
-		c.pending = append(c.pending, "B")
+		c.pending = append(c.pending, decision.Record)
 		close(committed)
 	}()
-
-	if order == commitFirst {
+	finishCommit := func() {
 		close(commit)
 		<-committed
+		record("committed", c.pending)
+	}
+	finishAck := func() {
 		c.acknowledge(batch)
+		record("acknowledged", c.pending)
+	}
+	if decision.Action == commitFirst {
+		finishCommit()
+		finishAck()
 	} else {
-		c.acknowledge(batch)
-		close(commit)
-		<-committed
+		finishAck()
+		finishCommit()
 	}
-
-	for _, record := range c.pending {
-		final += record
-		preserved = preserved || record == "B"
-	}
-	return initial, final, preserved
 }
