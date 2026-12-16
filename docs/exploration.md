@@ -63,12 +63,13 @@ GOTOOLCHAIN=go1.26.12 GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/r
 
 ## Local demo
 
-From a Linux amd64 checkout, run the demo with a C compiler and Python 3
-available. It builds the pinned worker and runs both collector variants from
-an empty history.
+The collector example gathers the scenario, source, and expected results.
+Its GoSim demo builds the pinned worker and runs both collector variants from
+an empty history. Use Linux amd64 with a C compiler and Python 3.
+[Collector overlap example](../examples/collector/README.md)
 
 ```sh
-./scripts/everett-demo.sh
+./examples/collector/run.sh
 ```
 
 The corrected fixture exits 0 and records new transitions. The faulty fixture

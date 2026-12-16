@@ -14,20 +14,30 @@ register actions and evaluate properties in your own tests.
 
 ## Build and run the demo
 
-Use a Linux amd64 checkout with Git, Go, and a C compiler. The demo and the CI
-script also need a POSIX shell and Python 3. Everett uses Go 1.26.12 and GoSim
-v0.9.2 with the runtime-only `rt` feature in `gosim.json`. The first run can
-download the pinned toolchain and dependencies. Once the module cache is
-populated, the worker builds and runs with `GOPROXY=off`.
-
-Run the demo from the checkout root.
+Start in the standalone collector example. Its walkthrough puts the fixture,
+both completion orders, the expected results, and the runnable source
+together. The quick run uses the Everett Go SDK and ordinary Go concurrency.
+[Collector overlap example](../examples/collector/README.md)
 
 ```sh
-./scripts/everett-demo.sh
+cd examples/collector
+GOTOOLCHAIN=go1.26.12 go run ./cmd/demo
+```
+
+For the full exploration and replay demo, use Linux amd64 with Git, Go, a C
+compiler, a POSIX shell, and Python 3. Everett uses Go 1.26.12 and GoSim v0.9.2
+with the runtime-only `rt` feature in `gosim.json`. The first run can download
+the pinned toolchain and dependencies. Once the module cache is populated, the
+worker builds and runs with `GOPROXY=off`.
+
+Run the full demo from the example directory.
+
+```sh
+./run.sh
 ```
 
 The demo exercises the following cases and saves the JSON reports under
-`.gosim/demo/`.
+`.gosim/demo/` at the checkout root.
 
 | Report | Expected exit | What happened |
 | --- | ---: | --- |
@@ -40,6 +50,8 @@ The demo exercises the following cases and saves the JSON reports under
 The demo script itself succeeds when it observes all five expected outcomes.
 
 ### Build the CLI and worker separately
+
+Run these commands from the checkout root.
 
 ```sh
 export GOTOOLCHAIN=go1.26.12
@@ -219,7 +231,7 @@ Run the SDK examples and tests from the checkout root.
 
 ```sh
 GOTOOLCHAIN=go1.26.12 go test ./scenario -run '^Example(Runner|SafetyCheck)$' -v
-GOTOOLCHAIN=go1.26.12 go test -race ./scenario ./internal/overlap
+GOTOOLCHAIN=go1.26.12 go test -race ./scenario ./examples/collector
 ```
 
 [Runnable SDK examples](../scenario/example_test.go) · [SDK guide](scenario-sdk.md)

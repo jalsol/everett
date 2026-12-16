@@ -1,4 +1,4 @@
-package overlap
+package collector
 
 import (
 	"context"

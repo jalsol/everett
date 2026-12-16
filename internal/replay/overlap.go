@@ -3,6 +3,8 @@ package replay
 import (
 	"fmt"
 	"slices"
+
+	overlap "github.com/jalsol/everett/examples/collector"
 )
 
 type OverlapConfig struct {
@@ -11,8 +13,8 @@ type OverlapConfig struct {
 }
 
 const (
-	collectB   = "collect-b"
-	finishSync = "finish-sync"
+	collectB   = overlap.CollectB
+	finishSync = overlap.FinishSync
 )
 
 func overlapScenario(faulty, holds bool, first string) Scenario {

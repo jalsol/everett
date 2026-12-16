@@ -48,9 +48,9 @@ incomplete, and the next run starts a fresh worker.
 
 ## Explore the collector
 
-Run `./scripts/everett-demo.sh` on Linux amd64 to discover the synthetic
-collector failure, inspect the saved evidence, and replay it.
-[Demo, benchmark, and CI commands](docs/exploration.md)
+Start with the [collector overlap example](examples/collector/). It includes
+the sample code, both completion orders, and commands to run the four cases
+directly or discover and replay the fault in GoSim.
 
 ## Review the specs and archived plans
 

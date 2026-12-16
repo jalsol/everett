@@ -1,5 +1,5 @@
-// Package overlap contains the synthetic collector and peer used by Everett's experiments.
-package overlap
+// Package collector contains the synthetic collector and peer used by Everett's experiments.
+package collector
 
 import (
 	"context"
