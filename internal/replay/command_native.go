@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	overlap "github.com/jalsol/everett/examples/collector"
 )
 
 type Request struct {
@@ -31,30 +33,43 @@ type FindingReport struct {
 	Diagnostic string             `json:"diagnostic,omitempty"`
 }
 
+type HistoryReport struct {
+	ID           string                `json:"id"`
+	Parent       string                `json:"parent,omitempty"`
+	Prefix       string                `json:"verified_prefix,omitempty"`
+	Decisions    []Decision            `json:"decisions"`
+	Frontier     bool                  `json:"frontier,omitempty"`
+	Rejection    string                `json:"rejection,omitempty"`
+	Verdicts     []Verdict             `json:"verdicts,omitempty"`
+	PeerEvidence *overlap.PeerEvidence `json:"peer_evidence,omitempty"`
+}
+
 type CampaignReport struct {
-	Policy         Policy      `json:"policy"`
-	CampaignSeed   uint64      `json:"campaign_seed"`
-	SimulationSeed int64       `json:"simulation_seed"`
-	Runs           int         `json:"runs"`
-	ElapsedNS      int64       `json:"elapsed_ns"`
-	Exhaustive     bool        `json:"exhaustive"`
-	Stop           string      `json:"stop"`
-	Remaining      []Candidate `json:"remaining"`
-	Coverage       Coverage    `json:"coverage"`
+	Policy         Policy          `json:"policy"`
+	CampaignSeed   uint64          `json:"campaign_seed"`
+	SimulationSeed int64           `json:"simulation_seed"`
+	Runs           int             `json:"runs"`
+	ElapsedNS      int64           `json:"elapsed_ns"`
+	Exhaustive     bool            `json:"exhaustive"`
+	Stop           string          `json:"stop"`
+	Remaining      []Candidate     `json:"remaining"`
+	Histories      []HistoryReport `json:"histories"`
+	Coverage       Coverage        `json:"coverage"`
 }
 
 type Summary struct {
-	Version  int             `json:"version"`
-	Command  string          `json:"command"`
-	Mode     string          `json:"mode,omitempty"`
-	Result   string          `json:"result"`
-	ExitCode int             `json:"exit_code"`
-	Error    string          `json:"error,omitempty"`
-	Campaign *CampaignReport `json:"campaign,omitempty"`
-	Artifact *Artifact       `json:"artifact,omitempty"`
-	Findings []FindingReport `json:"findings,omitempty"`
-	Verdicts []Verdict       `json:"verdicts,omitempty"`
-	Required []string        `json:"required,omitempty"`
+	Version      int                   `json:"version"`
+	Command      string                `json:"command"`
+	Mode         string                `json:"mode,omitempty"`
+	Result       string                `json:"result"`
+	ExitCode     int                   `json:"exit_code"`
+	Error        string                `json:"error,omitempty"`
+	Campaign     *CampaignReport       `json:"campaign,omitempty"`
+	PeerEvidence *overlap.PeerEvidence `json:"peer_evidence,omitempty"`
+	Artifact     *Artifact             `json:"artifact,omitempty"`
+	Findings     []FindingReport       `json:"findings,omitempty"`
+	Verdicts     []Verdict             `json:"verdicts,omitempty"`
+	Required     []string              `json:"required,omitempty"`
 }
 
 func NewSummary(command string, code int, reason string) Summary {
@@ -84,6 +99,7 @@ func Inspect(path string) Summary {
 	summary := NewSummary("inspect", 0, "")
 	summary.Result = "inspected"
 	summary.Artifact = &artifact
+	summary.PeerEvidence = overlapEvidence(artifact)
 	return summary
 }
 
@@ -128,6 +144,7 @@ func executeRequest(ctx context.Context, request Request, run historyRunner) Sum
 	code, reason := verdictResult(verdicts, names)
 	summary := NewSummary("replay", code, reason)
 	summary.Mode, summary.Verdicts, summary.Artifact, summary.Required = request.Mode, verdicts, &current, names
+	summary.PeerEvidence = overlapEvidence(current)
 	return summary
 }
 
@@ -163,6 +180,7 @@ func executeSearch(ctx context.Context, request Request, run historyRunner) Summ
 	}
 	required := []string{preservationCheck}
 	var all []Verdict
+	histories := make([]HistoryReport, 0, len(campaign.Histories))
 	var findings []FindingReport
 	incomplete := !campaign.Exhaustive
 	confirmed := false
@@ -170,10 +188,17 @@ func executeSearch(ctx context.Context, request Request, run historyRunner) Summ
 	verifyCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	for _, history := range campaign.Histories {
+		a := history.Artifact
+		report := HistoryReport{ID: history.ID, Parent: history.Parent, Prefix: history.Prefix,
+			Decisions: a.Scenario.Decisions, Frontier: a.Expected.Frontier, Rejection: history.Rejection,
+			Verdicts: a.Expected.Verdicts}
+		if !report.Frontier && report.Rejection == "" {
+			report.PeerEvidence = overlapEvidence(a)
+		}
+		histories = append(histories, report)
 		if history.Rejection != "" {
 			continue
 		}
-		a := history.Artifact
 		all = append(all, a.Expected.Verdicts...)
 		for _, violation := range violations(a) {
 			finding := confirmFinding(verifyCtx, run, a, violation)
@@ -204,7 +229,7 @@ func executeSearch(ctx context.Context, request Request, run historyRunner) Summ
 	summary.Required, summary.Verdicts, summary.Findings = required, all, findings
 	summary.Campaign = &CampaignReport{Policy: campaign.Policy, CampaignSeed: campaign.CampaignSeed, SimulationSeed: campaign.SimulationSeed,
 		Runs: campaign.Runs, ElapsedNS: int64(campaign.Elapsed), Exhaustive: campaign.Exhaustive,
-		Stop: campaign.Stop, Remaining: campaign.Remaining, Coverage: campaign.Coverage}
+		Stop: campaign.Stop, Remaining: campaign.Remaining, Histories: histories, Coverage: campaign.Coverage}
 	return summary
 }
 

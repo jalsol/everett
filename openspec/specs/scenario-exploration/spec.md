@@ -12,7 +12,7 @@ The explorer SHALL support exact histories, stopping at the next undecided bound
 #### Scenario: Find the overlap without a script
 - **GIVEN** the synthetic collector has A queued, one opportunity to collect B and one sync with a batch-prepared checkpoint
 - **WHEN** a campaign covers the finite choices for completing sync before or after B commits without a supplied failing history
-- **THEN** it retains both orders under the verified common prefix and identifies the preservation violation only in the faulty overlapping case
+- **THEN** it retains both orders under the verified common prefix and identifies the preservation violation only when B commits before sync finishes
 
 #### Scenario: Invalid continuation
 - **WHEN** a recorded continuation requires an action absent from the current supported choices

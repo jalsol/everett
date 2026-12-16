@@ -59,7 +59,6 @@ func dispatch(args []string) replay.Summary {
 		request.Artifact = path
 	case "explore":
 		policy := flags.String("policy", "uniform", "uniform or guided")
-		faulty := flags.Bool("faulty", false, "exercise the synthetic collector fault")
 		flags.StringVar(&request.Output, "output", ".gosim/findings", "directory for retained evidence")
 		flags.IntVar(&request.Search.Runs, "runs", 5, "maximum worker runs")
 		flags.IntVar(&request.Search.Depth, "depth", 2, "maximum decisions per history")
@@ -83,7 +82,7 @@ func dispatch(args []string) replay.Summary {
 			return invalid(err)
 		}
 		request.Output = output
-		request.Search.Input = replay.Scenario{Version: 1, Overlap: &replay.OverlapConfig{Faulty: *faulty, Holds: true}}
+		request.Search.Input = replay.Scenario{Version: 1, Overlap: &replay.OverlapConfig{Holds: true}}
 	default:
 		return invalid(fmt.Errorf("unknown command %q", command))
 	}

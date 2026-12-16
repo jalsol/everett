@@ -105,9 +105,13 @@ func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenari
 		return Artifact{}, fmt.Errorf("incomplete worker run: %w", err)
 	}
 	identity := final.Identity
+	wantTrace := ""
+	if scenario.Overlap != nil {
+		wantTrace = overlapTrace
+	}
 	if identity.TestID != workerTestID || identity.BuildDigest != result.BuildDigest ||
 		identity.ReplayRevision != result.ReplayRevision || identity.Seed != seed ||
-		identity.FixtureDigest != scenario.fixtureDigest() {
+		identity.FixtureDigest != scenario.fixtureDigest() || identity.Trace != wantTrace {
 		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: terminal identity mismatch")
 	}

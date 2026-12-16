@@ -63,6 +63,9 @@ func TestCollectorWorker(t *testing.T) {
 		Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
 		Features: info.Features, FixtureDigest: scenario.fixtureDigest(), Seed: info.Seed,
 	}
+	if scenario.Overlap != nil {
+		result.Identity.Trace = overlapTrace
+	}
 	emit(frame{Terminal: &result})
 }
 

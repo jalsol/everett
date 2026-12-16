@@ -27,7 +27,7 @@ func (p *policyState) selectCandidate(eligible []int, pending []Candidate, histo
 	}
 	visits := func(c Candidate) int {
 		source := histories[c.Parent-1].Projection
-		return coverage.Queue.visits(source.Queue, c.Action) +
+		return coverage.Uploads.visits(source.Uploads, c.Action) +
 			coverage.Lifecycle.visits(source.Lifecycle, c.Action) +
 			coverage.Concurrency.visits(source.Concurrency, c.Action)
 	}

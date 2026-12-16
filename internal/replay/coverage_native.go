@@ -10,9 +10,24 @@ import (
 )
 
 type Projection struct {
-	Queue       string
+	Uploads     string
 	Lifecycle   string
 	Concurrency string
+}
+
+func overlapEvidence(a Artifact) *overlap.PeerEvidence {
+	if a.Identity.Trace != overlapTrace {
+		return nil
+	}
+	var trace scenario.Observation
+	for _, record := range a.Expected.Records {
+		if o := record.Observation; o != nil && o.Event != nil {
+			trace.Events = append(trace.Events, *o.Event)
+		}
+	}
+	trace.Boundary = uint64(len(trace.Events))
+	_, peer := overlap.CheckPreservation(trace)
+	return &peer
 }
 
 func project(a Artifact) Projection {
@@ -22,16 +37,12 @@ func project(a Artifact) Projection {
 	}
 	active := make(map[scenario.ID]operation)
 	lifecycle := "idle"
-	depth := 0
 	for _, record := range a.Expected.Records {
 		o := record.Observation
 		if o == nil {
 			continue
 		}
-		switch {
-		case o.Kind == "queue" || o.Kind == "final":
-			depth = len(o.Records)
-		case o.Event != nil:
+		if o.Event != nil {
 			event := o.Event
 			id := event.Occurrence.Operation
 			switch event.Kind {
@@ -39,6 +50,9 @@ func project(a Artifact) Projection {
 				active[id] = operation{name: event.Occurrence.Name}
 				if event.Occurrence.Name == overlap.Sync {
 					lifecycle = "sync-active"
+				}
+				if event.Occurrence.Name == overlap.FollowUp {
+					lifecycle = "follow-up-active"
 				}
 			case "milestone":
 				if event.Occurrence.Name == overlap.Prepared {
@@ -54,8 +68,11 @@ func project(a Artifact) Projection {
 				state.held = false
 				active[id] = state
 			case "complete", "interrupt":
-				if active[id].name == overlap.Sync {
+				switch active[id].name {
+				case overlap.Sync:
 					lifecycle = "sync-terminal"
+				case overlap.FollowUp:
+					lifecycle = "follow-up-terminal"
 				}
 				delete(active, id)
 			case "restart":
@@ -69,7 +86,16 @@ func project(a Artifact) Projection {
 			held++
 		}
 	}
-	return Projection{Queue: bucket(depth), Lifecycle: lifecycle,
+	uploads := "unknown"
+	if peer := overlapEvidence(a); peer != nil {
+		switch {
+		case peer.FollowUpUploads != nil:
+			uploads = bucket(len(peer.FollowUpUploads))
+		case lifecycle != "follow-up-active" && lifecycle != "follow-up-terminal" && peer.FirstUploads != nil:
+			uploads = bucket(len(peer.FirstUploads))
+		}
+	}
+	return Projection{Uploads: uploads, Lifecycle: lifecycle,
 		Concurrency: fmt.Sprintf("active=%s, held=%s", bucket(len(active)), bucket(held))}
 }
 
@@ -92,8 +118,8 @@ type projectionGraph struct {
 }
 
 type coverageIndex struct {
-	Queue, Lifecycle, Concurrency projectionGraph
-	Triggers                      map[string]int
+	Uploads, Lifecycle, Concurrency projectionGraph
+	Triggers                        map[string]int
 }
 
 type ProjectionTotals struct {
@@ -102,7 +128,7 @@ type ProjectionTotals struct {
 }
 
 type Coverage struct {
-	Queue       ProjectionTotals `json:"queue"`
+	Uploads     ProjectionTotals `json:"uploads"`
 	Lifecycle   ProjectionTotals `json:"lifecycle"`
 	Concurrency ProjectionTotals `json:"concurrency"`
 	Triggers    map[string]int   `json:"triggers,omitempty"`
@@ -119,7 +145,7 @@ func (g *projectionGraph) record(from, action, to string) {
 }
 
 func (c *coverageIndex) record(from Projection, action string, to Projection, verdicts []Verdict) {
-	c.Queue.record(from.Queue, action, to.Queue)
+	c.Uploads.record(from.Uploads, action, to.Uploads)
 	c.Lifecycle.record(from.Lifecycle, action, to.Lifecycle)
 	c.Concurrency.record(from.Concurrency, action, to.Concurrency)
 	for _, verdict := range verdicts {
@@ -136,6 +162,6 @@ func (c coverageIndex) totals() Coverage {
 	totals := func(g projectionGraph) ProjectionTotals {
 		return ProjectionTotals{States: len(g.States), Transitions: len(g.Edges)}
 	}
-	return Coverage{Queue: totals(c.Queue), Lifecycle: totals(c.Lifecycle),
+	return Coverage{Uploads: totals(c.Uploads), Lifecycle: totals(c.Lifecycle),
 		Concurrency: totals(c.Concurrency), Triggers: c.Triggers}
 }

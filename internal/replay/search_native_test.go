@@ -14,7 +14,7 @@ import (
 // modelRun stands in for the worker when testing host-only search behavior.
 func modelRun(_ context.Context, input Scenario, seed int64) (Artifact, error) {
 	a := Artifact{Identity: Identity{Seed: seed, FixtureDigest: input.fixtureDigest()}, Scenario: input}
-	choices := []string{collectB, finishSync}
+	choices := []string{collect, finishSync}
 	emit := func(record Record) {
 		record.Sequence = len(a.Expected.Records) + 1
 		a.Expected.Records = append(a.Expected.Records, record)
@@ -69,7 +69,7 @@ func TestSearchHistories(t *testing.T) {
 func TestSearchRejectsFalseSibling(t *testing.T) {
 	drift := func(ctx context.Context, input Scenario, seed int64) (Artifact, error) {
 		a, err := modelRun(ctx, input, seed)
-		if len(input.Decisions) == 1 && input.Decisions[0].Action == collectB {
+		if len(input.Decisions) == 1 && input.Decisions[0].Action == collect {
 			a.Expected.Records[0].Observation.Records = nil
 		}
 		return a, err
@@ -77,7 +77,7 @@ func TestSearchRejectsFalseSibling(t *testing.T) {
 	report, err := explore(t.Context(), drift, searchOptions(5))
 	if err != nil || report.Exhaustive || len(report.Histories) != 4 ||
 		!slices.ContainsFunc(report.Histories, func(h History) bool {
-			return h.ID == "root/"+collectB && strings.Contains(h.Rejection, "record 1")
+			return h.ID == "root/"+collect && strings.Contains(h.Rejection, "record 1")
 		}) {
 		t.Fatalf("false sibling accepted or discarded without evidence: %+v, %v", report, err)
 	}

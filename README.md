@@ -49,8 +49,8 @@ incomplete, and the next run starts a fresh worker.
 ## Explore the collector
 
 Start with the [collector overlap example](examples/collector/). It includes
-the sample code, both completion orders, and commands to run the four cases
-directly or discover and replay the fault in GoSim.
+the sample code, the failing completion order, and a command to discover and
+replay the fault in GoSim.
 
 ## Review the specs and archived plans
 

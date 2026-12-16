@@ -22,6 +22,7 @@ type SearchOptions struct {
 type History struct {
 	ID         string
 	Parent     string
+	Prefix     string
 	Artifact   Artifact
 	Rejection  string
 	Projection Projection
@@ -109,8 +110,15 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 			history.Rejection = actual.Expected.Invalid
 		case next.Parent != 0:
 			parent := result.Histories[next.Parent-1]
-			if _, err := verifyPrefix(parent.Artifact, actual, next.Boundary); err != nil {
+			prefix, err := verifyPrefix(parent.Artifact, actual, next.Boundary)
+			if err != nil {
 				history.Rejection = err.Error()
+			}
+			history.Prefix = prefix
+		}
+		if history.Rejection == "" && !actual.Expected.Frontier {
+			if code, reason := verdictResult(actual.Expected.Verdicts, []string{preservationCheck}); code == 2 {
+				history.Rejection = reason
 			}
 		}
 		if history.Rejection == "" {

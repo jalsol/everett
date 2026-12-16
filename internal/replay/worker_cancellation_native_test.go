@@ -26,7 +26,7 @@ func (c cancelOnWait) Done() <-chan struct{} {
 
 func TestWorkerCancellationAndCleanup(t *testing.T) {
 	driver := new(adapter)
-	input := overlapScenario(true, true, collectB)
+	input := overlapScenario(true, collect)
 	const seed = 1
 	var original Artifact
 	var canceledWorker *metatesting.MetaT

@@ -32,7 +32,7 @@ func frontierBoundary(a Artifact) (Boundary, error) {
 
 func overlapDecision(choice string) Decision {
 	decision := Decision{Action: choice}
-	if choice == collectB {
+	if choice == collect {
 		decision.Record = "B"
 	}
 	return decision

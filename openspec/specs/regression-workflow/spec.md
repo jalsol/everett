@@ -36,5 +36,5 @@ The commands SHALL emit a versioned machine-readable summary and distinct status
 - **THEN** CI reports success with the additional coverage
 
 #### Scenario: Reproducible data loss
-- **WHEN** the faulty fixture loses B and an independent replay reproduces the same preservation violation
+- **WHEN** the collector loses B and an independent replay reproduces the same preservation violation
 - **THEN** CI reports a violation, its replay command and the retained artifact location

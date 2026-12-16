@@ -14,26 +14,20 @@ register actions and evaluate properties in your own tests.
 
 ## Build and run the demo
 
-Start in the standalone collector example. Its walkthrough puts the fixture,
-both completion orders, the expected results, and the runnable source
-together. The quick run uses the Everett Go SDK and ordinary Go concurrency.
+Start in the standalone collector example. Its walkthrough puts the collector,
+the failing completion order, the expected result, and the runnable source
+together. The example runs the full discovery and replay demo.
 [Collector overlap example](../examples/collector/README.md)
 
-```sh
-cd examples/collector
-python3 run.py sdk
-```
+Use Linux amd64 with Git, Go, a C compiler, and Python 3. Everett uses Go
+1.26.12 and GoSim v0.9.2 with the runtime-only `rt` feature in `gosim.json`.
+The first run can download the pinned toolchain and dependencies. Once the
+module cache is populated, the worker builds and runs with `GOPROXY=off`.
 
-For the full exploration and replay demo, use Linux amd64 with Git, Go, a C
-compiler, and Python 3. Everett uses Go 1.26.12 and GoSim v0.9.2
-with the runtime-only `rt` feature in `gosim.json`. The first run can download
-the pinned toolchain and dependencies. Once the module cache is populated, the
-worker builds and runs with `GOPROXY=off`.
-
-Run the full demo from the example directory.
+Run the demo from the checkout root.
 
 ```sh
-python3 run.py gosim
+python3 examples/collector/run.py
 ```
 
 The demo exercises the following cases and saves the JSON reports under
@@ -41,13 +35,11 @@ The demo exercises the following cases and saves the JSON reports under
 
 | Report | Expected exit | What happened |
 | --- | ---: | --- |
-| `clean.json` | 0 | The preservation check ran and passed in both orders. |
-| `faulty.json` | 1 | A repeatable preservation failure was found. |
-| `incomplete.json` | 2 | The run budget expired with choices remaining. |
+| `explore.json` | 1 | A repeatable preservation failure was found. |
 | `inspected.json` | 0 | The saved replay artifact decoded successfully. |
 | `exact.json` | 1 | Exact replay reproduced the saved violation. |
 
-The demo script itself succeeds when it observes all five expected outcomes.
+The demo script itself succeeds when it observes all three expected outcomes.
 
 ### Build the CLI and worker separately
 
@@ -69,15 +61,16 @@ review the project specs and archives.
 
 ## Explore a campaign
 
-The collector prepares a batch containing record `A`. Another operation can
-commit `B` before or after sync acknowledges `A`. In the fault-injected
-fixture, completing sync clears the queue, which loses `B` if it was
-committed before the acknowledgment. The named guarantee is
-`preserve-unacknowledged-record`.
+The collector offers a batch containing record `A`. The harness holds the
+peer's acknowledgment while discovery chooses whether to collect `B` or
+finish the first sync. Once both choices complete, a full follow-up sync
+checks whether the peer receives `B`. The baseline clears its queue after
+the first acknowledgment, so it omits `B` when collection came first.
+The guarantee is `preserve-unacknowledged-record`.
 
 ```sh
 .gosim/everett explore
-.gosim/everett explore --faulty --policy uniform --campaign-seed 7 --simulation-seed 108
+.gosim/everett explore --policy uniform --campaign-seed 7 --simulation-seed 108
 .gosim/everett explore --runs 1
 ```
 
@@ -90,7 +83,6 @@ shortest verified witness.
 
 | Flag | Default | Use |
 | --- | --- | --- |
-| `--faulty` | `false` | Enable the synthetic queue-clearing fault. |
 | `--policy` | `uniform` | Use uniform sampling or `guided` selection. Guided favors less-visited projected transitions, with periodic uniform picks. |
 | `--campaign-seed` | `1` | Seed the host policy’s choices. Use a nonnegative integer. |
 | `--simulation-seed` | `1` | Seed GoSim execution independently of the host policy. |
@@ -103,9 +95,11 @@ shortest verified witness.
 The run and wall budgets apply to discovery. Confirmation, reduction,
 worker preparation, and cleanup can add time and work after the campaign.
 Check `campaign.exhaustive`, `campaign.stop`, and `campaign.remaining`
-together. Exhaustion applies to the fixture’s supported frontier. Queue,
-lifecycle, and concurrency coverage count observed projections and
-transitions, while distinct histories can reach the same projected state.
+together. Exhaustion applies to the scenario’s supported frontier. The
+`uploads` projection buckets the number of records observed by the peer in
+the first upload or the completed follow-up sync. A completed empty window
+has size zero. An unavailable observation has size `unknown`. Lifecycle and
+concurrency coverage count operation phases and active and held operations.
 
 ### Read the JSON report and exit code
 
@@ -125,6 +119,10 @@ available verdicts. In a valid exploration report, a confirmed violation
 takes precedence over other incomplete exploration work. A new transition
 can coexist with a passing property result.
 
+`campaign.histories` reports the visited decisions and their outcomes.
+Sibling histories carry matching `verified_prefix` digests when they
+verify against the same parent boundary.
+
 Each finding includes a `signature`, the path to its `evidence` report, and
 a `confirmed` flag. Confirmed findings also include an `artifact` path and a
 `replay` argument array. A finding that diverges during confirmation retains
@@ -136,16 +134,23 @@ Use the replay artifact path from `findings[].artifact`. If you ran the demo,
 this command extracts that path from its report.
 
 ```sh
-artifact=$(python3 -c 'import json; print(json.load(open(".gosim/demo/faulty.json"))["findings"][0]["artifact"])')
+artifact=$(python3 -c 'import json; print(json.load(open(".gosim/demo/explore.json"))["findings"][0]["artifact"])')
 .gosim/everett inspect "$artifact"
 .gosim/everett replay --mode exact "$artifact"
 ```
 
 `inspect` reads the artifact without a worker and can run outside the
 checkout. Read `artifact.scenario.decisions` for the chosen actions and
-`artifact.expected.records` for the observed boundaries, events, and final
-queue. `artifact.identity` records the build, fixture, toolchain,
-configuration, and seed. The `expected` section includes verdicts and the
+`artifact.expected.records` for boundaries, public operation outcomes, and
+peer events. The `peer_evidence` summary lists accepted IDs, the first
+upload and acknowledgment, and the IDs still owed at the start of the
+follow-up. `follow_up_uploads` lists what the peer actually received. An
+empty array means the full sync succeeded with zero uploads. A null value
+means the observation did not complete. For the failing history, `B` is
+expected, the observed list is empty, and the verdict names `B` in
+`affected`. `artifact.identity` records the build, fixture, toolchain,
+configuration, seed, and trace revision. Earlier queue-based artifacts remain
+inspectable and carry their original evidence. The `expected` section includes verdicts and the
 execution checksum. The separate evidence report contains confirmation
 runs and reduction attempts. Use the replay artifact as the input to
 `inspect` or `replay`.
@@ -155,19 +160,31 @@ runs and reduction attempts. Use the replay artifact as the input to
 | `exact` | Reproduce a witness on its original build and configuration. | Same fixture, decisions, seed, build identity, semantic trace, property verdicts, and nonempty checksum. |
 | `regression` | Verify the recorded decisions on a changed build. | Same test, fixture, seed, and decisions. The current execution must exercise previously violated checks and satisfy required properties for exit 0. |
 
-When validating a fix, retain the original artifact and rebuild the worker
-from the fixed checkout. Run regression mode against the original witness.
+### Verify the collector correction across two builds
+
+From the checkout root, run the regression workflow locally.
 
 ```sh
-go tool gosim build-tests ./internal/replay
-.gosim/everett replay --mode regression "$artifact"
+python3 scripts/everett-ci.py regression .gosim/ci-regressions
 ```
 
-The reviewed clean fixture is also available as a quick regression check.
+The workflow builds the unchanged baseline and replays the reviewed fixture.
+It saves a witness for that build and confirms exact replay. It then copies
+the checkout into a temporary directory, applies the one-line product patch,
+runs the standalone Go tests, and builds the corrected worker. Both workers
+use the same harness, peer, preservation check, seed, and decisions. The
+patch preserves records collected after the acknowledged batch was prepared.
+[Product correction](../examples/collector/product-correction.patch) · [Reviewed failing fixture](synthetic-regressions/overlap-lost-record.json)
 
-```sh
-.gosim/everett replay --mode regression docs/synthetic-regressions/overlap-clean.json
-```
+| Report | Exit | Evidence |
+| --- | ---: | --- |
+| `lost-record.json` | 1 | The reviewed decisions reproduce the omission of B on the baseline. |
+| `baseline-exact.json` | 1 | The baseline exactly reproduces `baseline-witness.json`. |
+| `corrected-exact.json` | 2 | Exact replay rejects the changed build identity. |
+| `corrected-regression.json` | 0 | Replaying the original decisions uploads B and satisfies the exercised check. |
+
+The temporary corrected checkout is removed after the run. The checked-in
+failure and the baseline witness remain available for inspection.
 
 An exact replay of a known fault can succeed at reproducing the trace and
 still exit 1 because the property is violated. Inspect the report when
@@ -248,9 +265,8 @@ python3 scripts/everett-ci.py discovery .gosim/ci-discovery
 The regression workflow runs on pull requests and pushes to `main`. It
 also runs Everett’s worker cancellation self-test, which checks that a
 canceled request returns no artifact, the worker exits cleanly, and a
-fresh worker can exactly replay the same scenario. The workflow then replays
-a reviewed clean history and a fault-injected control, expecting exits 0 and
-1 respectively. The scheduled or manually dispatched discovery
+fresh worker can exactly replay the same scenario. It then runs the
+two-build procedure above. The scheduled or manually dispatched discovery
 workflow runs both policies across three paired seeds and uploads JSON
 summaries, replay artifacts, and confirmation evidence. For a downloaded
 report, replace its original runner path with the location of the extracted

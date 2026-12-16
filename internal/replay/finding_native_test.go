@@ -11,7 +11,7 @@ import (
 )
 
 func findingExample() Artifact {
-	a, _ := modelRun(context.Background(), overlapScenario(true, true, collectB), 1)
+	a, _ := modelRun(context.Background(), overlapScenario(true, collect), 1)
 	a.Expected.Verdicts = []Verdict{{Name: preservationCheck, Exercised: true,
 		Property: &scenario.Verdict{Property: preservationCheck, Trigger: "sync-completed", Status: scenario.Violation, Affected: []string{"B"}}}}
 	return a

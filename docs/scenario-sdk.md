@@ -52,12 +52,11 @@ GOTOOLCHAIN=go1.26.12 go test ./scenario -run '^ExampleSafetyCheck$' -v
 
 ## Collector overlap result
 
-With checkpoint holds enabled, the faulty collector lost B only when B was
-committed before the sync completed. The other ordering and both clean
-controls kept B. A fresh worker exactly reproduced the failing trace at
-simulation seed 1. The saved artifact retained 22 records, including the
-causal edge from batch preparation to release and the named preservation
-violation.
+With checkpoint holds enabled, the collector lost B only when B was
+committed before the sync completed. The other ordering kept B. A fresh
+worker exactly reproduced the failing trace at
+simulation seed 1. The saved artifact retains the causal edge from the peer hold to its
+release, the accepted record, and the completed follow-up sync that omitted B.
 
 With the same decisions and seed, the passive rerun kept B and the
 preservation check passed. For this run the failure depended on the

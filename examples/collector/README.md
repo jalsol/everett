@@ -1,90 +1,76 @@
 # Collector overlap example
 
-A collector saves records in a queue and sends them to a peer in batches.
-Here, sync prepares a batch containing **A**. While that batch is in flight,
-another operation can save **B**. The peer acknowledges A. The question is
-whether the collector still has B afterward.
+The collector product is an ordinary Go package.
+A successful `Collect` accepts a record into memory. A full `Sync` offers
+every record pending at its start and returns successfully without calling the
+peer when the queue is empty. A successful peer reply acknowledges exactly the
+batch it received. Run the native build and tests offline in a temporary Go
+module with `python3 examples/collector/check-product.py` from the checkout root.
+[Collector source](product/collector.go)
 
-**Guarantee.** Removing an acknowledged batch must preserve every durable
-record outside that batch. The check uses the durable-commit events and the
-peer’s acknowledgments to determine which records should remain, then compares
-that expectation with the final queue.
+The harness calls the product through its public API. Its peer
+copies the upload containing **A** and then holds the reply at
+`batch-prepared`. The product's queue lock is free, so `Collect` can accept
+**B** while the peer waits. Choosing `finish-sync` releases the reply and joins
+the first sync. Teardown cancels the held reply when a run stops at a frontier.
+[Harness source](scenario.go)
 
-## Run the example
+The baseline clears the whole queue once the peer acknowledges the first
+batch. If B is accepted before the reply, that clear removes B too.
 
-From this directory, run the four cases with the Everett Go SDK and the
-pinned Go toolchain. The program prints the decisions, final queue, and
-property result. This run uses ordinary Go concurrency and needs Python 3,
-Go, and the Everett checkout. The Python runner checks all four printed outcomes.
+## How discovery finds it
+
+`run.py` runs `.gosim/everett explore` with no saved failing history.
+Each worker run replays the decisions recorded so far, then stops at the next
+choice boundary and reports the actions that are available there. Discovery
+keeps a frontier of untried choices, adds one child for each choice, and
+verifies that the child run shares the parent's recorded prefix. The example
+starts with sync held at `batch-prepared`, so the first boundary is the same
+one shown above:
 
 ```text
-python3 run.py sdk
+sync held at batch-prepared
+├─ collect → finish-sync → follow-up uploads [] → violation
+└─ finish-sync → collect → follow-up uploads [B] → satisfied
 ```
 
-The deliberate violation is part of the demonstration. The program exits 0
-when all four scenarios finish and prints the property result for each.
+Discovery tries both orders and finds the violation in the first branch
+without being told the failing order. It then reruns that history twice to
+confirm it reproduces the same verdict and saves the confirmed artifact for
+inspection and exact replay.
 
-| Fixture | Decisions after batch preparation | Final queue | Preservation |
-| --- | --- | --- | --- |
-| Clean | Finish sync, then collect B | `[B]` | Satisfied |
-| Clean | Collect B, then finish sync | `[B]` | Satisfied |
-| Faulty | Finish sync, then collect B | `[B]` | Satisfied |
-| Faulty | Collect B, then finish sync | `[]` | Violation |
+## Where the collector is started
 
-## Follow one run
-
-```mermaid
-sequenceDiagram
-    participant C as Collector queue
-    participant S as Sync
-    participant P as Peer
-    Note over C: A is committed
-    C->>S: Copy batch containing A
-    Note over S: Hold at batch preparation
-    Note over C: B commits while sync is held
-    Note over S: Release checkpoint
-    S->>P: Send batch containing A
-    P-->>S: Acknowledgment for A
-    S->>C: Apply acknowledgment
-    alt Clean collector
-        Note over C: Remove A, leaving B
-    else Faulty collector
-        Note over C: Clear queue, losing B
-    end
-```
-
-1. `Begin` commits A, starts sync, and waits for the `batch-prepared`
-   checkpoint. Sync has copied just A into the batch. The checkpoint holds
-   sync outside the queue lock so a concurrent collection can proceed.
-2. The runner can choose `collect-b` or `finish-sync`. Collecting B
-   commits it and waits for that operation to finish. Finishing sync
-   releases the checkpoint and waits for the peer acknowledgment and
-   local queue update. The second choice does the action left over.
-3. The peer acknowledges only the IDs in the prepared batch. The clean
-   collector removes just those IDs. The faulty collector clears the whole
-   queue. If B committed before that clear, it disappears.
-4. `CheckPreservation` evaluates the final queue. B still has a durable
-   commit and no delivery acknowledgment, so an empty queue violates the
-   guarantee.
-
-[Scenario and decisions](scenario.go) · [Collector and peer](fixture.go) · [Four-case driver](cmd/demo/main.go) · [Fixture tests](fixture_test.go)
+There is no `main` in this directory. GoSim runs the collector as a worker
+test. `run.py` builds the `everett` CLI and the worker from `internal/replay`;
+the worker entry is `TestCollectorWorker`, which calls `collector.Begin` from
+this package and reports each boundary back to the CLI. The CLI chooses the
+actions, records the decisions, and replays the resulting history.
 
 ## Discover and replay the failure in GoSim
 
 On Linux amd64 with a C compiler and Python 3, run the full
-demo from this directory. It builds the pinned worker, gives Everett the
+demo from the checkout root. It builds the pinned worker, gives Everett the
 two available choices, and starts discovery without a saved failing history.
 
 ```text
-python3 run.py gosim
+python3 examples/collector/run.py
 ```
 
-The Python runner checks whether B remains in the final queue in each of the
-four simulated cases. It then
-checks the clean and faulty campaigns, an incomplete campaign, artifact
-inspection, and exact replay of the fault. It writes all reports
-and findings under `.gosim/demo/` at the checkout root. Start with
-`faulty.json` to find the saved artifact, or read `inspected.json` for the
-decisions and trace together.
+The Python runner checks both completion orders and their shared prefix,
+then confirms that only the overlap omits B. It inspects the artifact and
+compares the exact replay's trace, verdict, and checksum with the saved run.
+It writes all reports and findings under `.gosim/demo/` at the checkout root.
+Start with `explore.json` to find the saved artifact, or read
+`inspected.json` for the decisions and trace together.
+
+After replaying the saved artifact, the runner prints the failing scenario
+with the expected records and the peer's actual uploads.
+
+```text
+Failing scenario: collect -> finish-sync
+Expected follow-up: [B]
+Observed follow-up uploads: []
+```
 
 [CLI flags, replay modes, and troubleshooting](../../docs/user-manual.md)

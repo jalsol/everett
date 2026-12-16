@@ -1,6 +1,5 @@
-"""Run and verify the collector demo using the SDK or Everett's GoSim CLI."""
+"""Run and verify the collector demo using Everett's GoSim CLI."""
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -12,31 +11,10 @@ REPORTS = ROOT / ".gosim" / "demo"
 GO_ENV = {**os.environ, "GOTOOLCHAIN": "go1.26.12"}
 OFFLINE_ENV = {**GO_ENV, "GOPROXY": "off"}
 
-EXPECTED_SDK_OUTPUT = """\
-Fixture | Decisions | Final queue | Preservation
-clean | finish-sync, collect-b | [B] | satisfied
-clean | collect-b, finish-sync | [B] | satisfied
-faulty | finish-sync, collect-b | [B] | satisfied
-faulty | collect-b, finish-sync | [] | violation
-"""
-
 
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
-
-
-def run_sdk():
-    result = subprocess.run(
-        ["go", "run", "./examples/collector/cmd/demo"],
-        cwd=ROOT,
-        env=GO_ENV,
-        text=True,
-        stdout=subprocess.PIPE,
-        check=True,
-    )
-    print(result.stdout, end="")
-    require(result.stdout == EXPECTED_SDK_OUTPUT, "Unexpected SDK outcomes for the four collector cases.")
 
 
 def run_everett(name, expected_exit, *args):
@@ -55,62 +33,72 @@ def run_everett(name, expected_exit, *args):
     return data
 
 
-def run_gosim():
+def main():
     subprocess.run(["go", "mod", "download", "all"], cwd=ROOT, env=GO_ENV, check=True)
+    # The collector runs inside the GoSim worker test in internal/replay.
     for args in (
         ["tool", "gosim", "build-tests", "./internal/replay"],
         ["build", "-o", ".gosim/everett", "./cmd/everett"],
-        ["test", "-ldflags=-checklinkname=0", "./internal/replay", "-run", "^TestOverlapOrderings$"],
     ):
         subprocess.run(["go", *args], cwd=ROOT, env=OFFLINE_ENV, check=True)
-    print("GoSim checked the final queue in all four cases. Only the faulty overlap loses it.", flush=True)
 
     REPORTS.mkdir(parents=True, exist_ok=True)
-    clean = run_everett("clean", 0, "explore")
-    faulty = run_everett("faulty", 1, "explore", "--faulty", "--output", str(REPORTS / "findings"))
-    incomplete = run_everett("incomplete", 2, "explore", "--runs", "1")
+    explored = run_everett("explore", 1, "explore", "--output", str(REPORTS / "findings"))
+    campaign = explored["campaign"]
+    histories = campaign["histories"]
+    first_choices = [history for history in histories if history.get("parent") == "root"]
+    require(
+        campaign["exhaustive"] and len(first_choices) == 2
+        and all(history.get("verified_prefix") for history in first_choices)
+        and len({history["verified_prefix"] for history in first_choices}) == 1
+        and not any(history.get("rejection") for history in histories),
+        "Discovery must exhaust both branches from the same verified prefix.",
+    )
 
-    require(
-        clean["campaign"]["exhaustive"]
-        and clean["campaign"]["coverage"]["queue"]["transitions"] > 0
-        and len(clean["verdicts"]) == 2
-        and all(v["exercised"] and v["passed"] for v in clean["verdicts"]),
-        "Both clean completion orders must satisfy preservation.",
-    )
-    require(
-        incomplete["campaign"]["remaining"] and not incomplete["campaign"]["exhaustive"],
-        "The incomplete campaign must retain unexplored choices.",
-    )
-    findings = faulty["findings"]
+    def actions(history):
+        return tuple(decision["action"] for decision in history["decisions"])
+
+    overlap = ("collect", "finish-sync")
+    serial = ("finish-sync", "collect")
+    completed = {actions(history): history for history in histories if not history.get("frontier")}
+    require(set(completed) == {overlap, serial}, "Discovery must retain both completion orders.")
+    for order, status, uploads in ((overlap, "violation", []), (serial, "satisfied", ["B"])):
+        history = completed[order]
+        verdicts = history["verdicts"]
+        require(
+            history.get("verified_prefix")
+            and len(verdicts) == 1 and verdicts[0]["exercised"]
+            and verdicts[0]["property"]["Status"] == status
+            and history["peer_evidence"]["follow_up_uploads"] == uploads,
+            f"Unexpected preservation evidence for {order}.",
+        )
+
+    findings = explored["findings"]
     require(
         len(findings) == 1 and findings[0]["confirmed"]
         and findings[0]["signature"]["affected"] == ["B"],
         "Expected one confirmed finding for record B.",
     )
     artifact_path = findings[0]["artifact"]
-    inspected = run_everett("inspected", 0, "inspect", artifact_path)["artifact"]
+    inspection = run_everett("inspected", 0, "inspect", artifact_path)
+    saved = inspection["artifact"]
     require(
-        [decision["action"] for decision in inspected["scenario"]["decisions"]]
-        == ["collect-b", "finish-sync"],
-        "The finding must commit B before finishing sync.",
+        actions(saved["scenario"]) == overlap
+        and inspection["peer_evidence"] == {
+            "accepted": ["A", "B"], "first_uploads": ["A"], "first_acknowledged": ["A"],
+            "expected_follow_up": ["B"], "follow_up_uploads": [],
+        },
+        "Inspection must show acceptance of B, acknowledgment of A, and an empty follow-up.",
     )
     exact = run_everett("exact", 1, "replay", "--mode", "exact", artifact_path)
-    final = exact["artifact"]["expected"]["records"][-1]["observation"]
     require(
-        final["kind"] == "final" and not final["records"],
-        "The replayed faulty overlap must leave the queue empty.",
+        saved["expected"]["checksum"] and exact["artifact"]["expected"] == saved["expected"],
+        "Exact replay must reproduce the saved trace, verdict, and checksum.",
     )
+    print(f"Failing scenario: {' -> '.join(overlap)}")
+    print("Expected follow-up: [B]")
+    print("Observed follow-up uploads: []")
     print(f"Reports are in {REPORTS}")
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("sdk", "gosim"))
-    mode = parser.parse_args().mode
-    if mode == "sdk":
-        run_sdk()
-    else:
-        run_gosim()
 
 
 if __name__ == "__main__":

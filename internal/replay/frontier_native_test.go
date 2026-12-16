@@ -12,7 +12,7 @@ import (
 
 func TestOverlapFrontier(t *testing.T) {
 	driver := new(adapter)
-	input := overlapScenario(true, true, collectB)
+	input := overlapScenario(true, collect)
 	input.Frontier, input.Decisions = true, nil
 	run := func() Artifact {
 		t.Helper()
@@ -25,14 +25,14 @@ func TestOverlapFrontier(t *testing.T) {
 	first, repeated := run(), run()
 	records := first.Expected.Records
 	boundary := records[len(records)-1].Boundary
-	if !first.Expected.Frontier || boundary == nil || !slices.Equal(boundary.Choices, []string{collectB, finishSync}) ||
+	if !first.Expected.Frontier || boundary == nil || !slices.Equal(boundary.Choices, []string{collect, finishSync}) ||
 		len(first.Expected.Verdicts) != 0 {
 		t.Fatalf("frontier was not stopped before cleanup: %+v", first.Expected)
 	}
 	if _, err := verifyPrefix(first, repeated, 1); err != nil {
 		t.Fatal(err)
 	}
-	input.Decisions = []Decision{{Action: collectB, Record: "B"}, {Action: collectB, Record: "B"}}
+	input.Decisions = []Decision{{Action: collect, Record: "B"}, {Action: collect, Record: "B"}}
 	broken := run()
 	if !strings.Contains(broken.Expected.Invalid, "decision 2") {
 		t.Fatalf("invalid continuation: %q", broken.Expected.Invalid)
@@ -53,7 +53,7 @@ func TestGeneratedSuffixReplaysWithoutPolicy(t *testing.T) {
 	run := func(_ context.Context, input Scenario, seed int64) (Artifact, error) {
 		return driver.run(t, input, seed)
 	}
-	input := overlapScenario(true, true, collectB)
+	input := overlapScenario(true, collect)
 	input.Decisions = nil
 	randomPolicy := func(r *rand.Rand, choices []string) string { return choices[r.IntN(len(choices))] }
 	result, err := continueHistory(t.Context(), run, input, 17, 4, 2, randomPolicy)
