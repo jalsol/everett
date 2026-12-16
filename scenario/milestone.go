@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 )
 
 // Occurrence identifies a specific milestone on one operation.
@@ -27,13 +28,13 @@ func (r *Runner) EnableHolds(enabled bool) {
 
 // Emit records a passive milestone.
 func (op *Operation) Emit(name string) error {
-	_, err := op.announce(name, false)
+	_, err := op.announce(name, false, nil)
 	return err
 }
 
 // Checkpoint records a milestone and waits for release if holds are enabled.
 func (op *Operation) Checkpoint(name string) error {
-	release, err := op.announce(name, true)
+	release, err := op.announce(name, true, nil)
 	if err != nil || release == nil {
 		return err
 	}
@@ -45,7 +46,13 @@ func (op *Operation) Checkpoint(name string) error {
 	}
 }
 
-func (op *Operation) announce(name string, cooperative bool) (<-chan struct{}, error) {
+// EmitFields records a passive event with an immutable copy of its fields.
+func (op *Operation) EmitFields(name string, fields map[string]string) error {
+	_, err := op.announce(name, false, fields)
+	return err
+}
+
+func (op *Operation) announce(name string, cooperative bool, fields map[string]string) (<-chan struct{}, error) {
 	r := op.runner
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -64,6 +71,7 @@ func (op *Operation) announce(name string, cooperative bool) (<-chan struct{}, e
 	entry := milestone{event: r.record(Event{
 		Occurrence:   Occurrence{op.id, name, len(entries) + 1},
 		Kind:         "milestone",
+		Fields:       maps.Clone(fields),
 		Predecessors: []uint64{op.last},
 		Held:         cooperative && r.holds,
 	})}
