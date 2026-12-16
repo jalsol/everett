@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jalsol/everett/internal/replay"
@@ -37,7 +38,7 @@ func main() {
 func dispatch(args []string) (replay.Summary, string) {
 	format := "json"
 	if len(args) == 0 {
-		return replay.NewSummary("", 2, "usage: everett fuzz|inspect|replay"), format
+		return replay.NewSummary("", 2, "usage: everett fuzz|discover|inspect|replay"), format
 	}
 	command := args[0]
 	request := replay.Request{Command: command}
@@ -68,39 +69,87 @@ func dispatch(args []string) (replay.Summary, string) {
 		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and fresh input seed")
 		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "base input decision seed (default campaign seed)")
 		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
-		if err := flags.Parse(args[1:]); err != nil {
+		positionals, err := parseInterspersed(flags, args[1:])
+		if err != nil {
 			return invalid(err)
 		}
-		if flags.NArg() != 0 || *test == "" || program.Runs <= 0 || program.WallTime <= 0 {
-			return invalid(errors.New("fuzz requires --test and positive --runs and --wall limits"))
+		if len(positionals) > 1 {
+			return invalid(errors.New("fuzz accepts one package pattern"))
+		}
+		pattern := ""
+		if len(positionals) == 1 {
+			pattern = positionals[0]
+		}
+		if *test != "" && pattern != "" {
+			return invalid(errors.New("fuzz accepts either --test TestName or one package pattern, not both; use --test TestName for a named workload or a pattern such as ./... for repository fuzzing"))
+		}
+		if pattern == "" && *test == "" {
+			return invalid(errors.New("fuzz requires --test TestName or a package pattern, plus positive --runs and --wall limits"))
+		}
+		if pattern != "" && *pkg != "" {
+			return invalid(errors.New("fuzz accepts a package pattern without --package; use --package with --test for a named workload"))
+		}
+		if program.Runs <= 0 || program.WallTime <= 0 {
+			return invalid(errors.New("fuzz requires positive --runs and --wall limits"))
 		}
 		seeds, err := replay.ParseSimulationSeeds(*seedSpec)
 		if err != nil {
 			return invalid(err)
 		}
-		program.Seeds = seeds
-		program.Project = replay.ProjectTest{Package: *pkg, Name: *test}
-		program.Policy = replay.Policy(*policy + "-v1")
-		if program.Policy != replay.Uniform && program.Policy != replay.Guided {
+		selectedPolicy := replay.Policy(*policy + "-v1")
+		if selectedPolicy != replay.Uniform && selectedPolicy != replay.Guided {
 			return invalid(fmt.Errorf("unknown policy %q", *policy))
 		}
 		output, err := filepath.Abs(program.Output)
 		if err != nil {
 			return invalid(err)
 		}
+		program.Seeds = seeds
+		program.Policy = selectedPolicy
 		program.Output = output
+		var profile *testprotocol.FaultProfile
 		if *faultProfilePath != "" {
 			data, err := os.ReadFile(*faultProfilePath)
 			if err != nil {
 				return invalid(err)
 			}
-			profile, err := testprotocol.DecodeFaultProfile(data)
+			decoded, err := testprotocol.DecodeFaultProfile(data)
 			if err != nil {
 				return invalid(err)
 			}
-			program.FaultProfile = &profile
+			profile = &decoded
 		}
-		request.Program = &program
+		if pattern != "" {
+			if profile != nil {
+				return invalid(errors.New("--fault-profile is not supported for repository fuzzing"))
+			}
+			request.Repository = &replay.RepositoryRequest{
+				Pattern: pattern, Runs: program.Runs, WallTime: program.WallTime,
+				Seeds: seeds, CampaignSeed: program.CampaignSeed, Output: output, Policy: selectedPolicy,
+			}
+		} else {
+			program.Project = replay.ProjectTest{Package: *pkg, Name: *test}
+			program.FaultProfile = profile
+			request.Program = &program
+		}
+	case "discover":
+		flags.Func("format", "output format: json or text", func(value string) error {
+			switch value {
+			case "json", "text", "trace":
+				format = value
+				return nil
+			default:
+				return fmt.Errorf("unknown output format %q (use json, text, or trace)", value)
+			}
+		})
+		positionals, err := parseInterspersed(flags, args[1:])
+		if err != nil {
+			return invalid(err)
+		}
+		if len(positionals) != 1 {
+			return invalid(errors.New("usage: everett discover [--format json|text|trace] PACKAGE_PATTERN"))
+		}
+		request.Repository = &replay.RepositoryRequest{Pattern: positionals[0], DiscoverOnly: true}
 	case "inspect":
 		if len(args) != 2 {
 			return invalid(errors.New("usage: everett inspect ARTIFACT"))
@@ -134,7 +183,15 @@ func invoke(request replay.Request) (replay.Summary, error) {
 	defer stop()
 	switch request.Command {
 	case "fuzz":
+		if request.Repository != nil {
+			return replay.RunRepository(ctx, *request.Repository)
+		}
 		return replay.RunProgram(ctx, request)
+	case "discover":
+		if request.Repository == nil {
+			return replay.Summary{}, errors.New("discover requires a package pattern")
+		}
+		return replay.RunRepository(ctx, *request.Repository)
 	case "replay":
 		inspection := replay.Inspect(request.Artifact)
 		if inspection.Artifact == nil {
@@ -144,4 +201,49 @@ func invoke(request replay.Request) (replay.Summary, error) {
 	default:
 		return replay.Summary{}, fmt.Errorf("unknown command %q", request.Command)
 	}
+}
+
+func parseInterspersed(flags *flag.FlagSet, args []string) ([]string, error) {
+	var flagArgs, positionals []string
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		if arg == "--" {
+			positionals = append(positionals, args[index+1:]...)
+			break
+		}
+		if len(arg) <= 1 || arg[0] != '-' {
+			positionals = append(positionals, arg)
+			continue
+		}
+		name := strings.TrimLeft(arg, "-")
+		if equals := strings.IndexByte(name, '='); equals >= 0 {
+			name = name[:equals]
+		}
+		flagValue := flags.Lookup(name)
+		if flagValue == nil {
+			return nil, fmt.Errorf("flag provided but not defined: -%s", name)
+		}
+		flagArgs = append(flagArgs, arg)
+		if strings.Contains(arg, "=") || isBoolFlag(flagValue.Value) {
+			continue
+		}
+		if index+1 >= len(args) {
+			return nil, fmt.Errorf("flag needs an argument: -%s", name)
+		}
+		index++
+		flagArgs = append(flagArgs, args[index])
+	}
+	if err := flags.Parse(flagArgs); err != nil {
+		return nil, err
+	}
+	return positionals, nil
+}
+
+type boolFlagValue interface {
+	IsBoolFlag() bool
+}
+
+func isBoolFlag(value flag.Value) bool {
+	boolean, ok := value.(boolFlagValue)
+	return ok && boolean.IsBoolFlag()
 }

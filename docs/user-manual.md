@@ -45,6 +45,52 @@ their high bit. Expect a violation and exit 1. In an existing module, skip
 `go mod init`, merge the GoSim settings and put the test in your package.
 Only the test needs the [scenario SDK](scenario-sdk.md).
 
+## Fuzz a repository without writing a test
+
+Run an installed `everett` from the module you want to explore:
+
+```sh
+everett discover ./...
+everett fuzz ./... --runs 20 --wall 2m --format text
+```
+
+`discover` lists application targets and their literal standard Go ServeMux
+routes, ordinary `TestXxx` targets, eligible free functions, and gaps for
+unsupported signatures. It does not execute package initializers or target
+code. `fuzz` copies the module to a disposable workspace, pins GoSim v0.9.2,
+and generates a same-package test harness there. The checkout stays unchanged
+and the workspace is removed after the campaign, including on cancellation.
+Repository copies select a Go 1.26 toolchain accepted by GoSim
+(`go1.26.9`); `GOTOOLCHAIN` may download it on first use.
+
+Applications need a supported listener startup pattern:
+`http.ListenAndServe`, `(*http.Server).ListenAndServe`, or
+`net.Listen("tcp", address)` followed by `http.Serve`/`Server.Serve`. Literal
+`Handle`/`HandleFunc` patterns on the default or an explicit `http.ServeMux`
+seed traffic. Loopback and port `0` bindings are mapped to simulated listeners.
+TLS, framework routers and dynamic route patterns are not discovered and are
+reported as gaps. Ordinary tests run with seeded GoSim scheduling and keep
+cleanup and skip behavior. Direct calls cover scalar, string, byte slice,
+slice, struct and bounded acyclic pointer arguments; methods, generics,
+variadics, interfaces, maps, channels, function values and imported types are
+skipped with reasons.
+
+Findings are labeled by origin: `application`, `test`, or `component`.
+Component findings come from direct calls and do not claim HTTP reachability.
+Two matching reruns are required for panics, runtime failures,
+runtime-reported deadlocks and test failures; timeouts, harness faults,
+unexplained worker loss and divergent reruns stay incomplete. The report keeps
+attempted requests and observed handler entries separate, so a request
+rejected before dispatch is counted as attempted but not reached.
+
+Repository fuzzing is for trusted local repositories. It does not provision
+credentials or external services; blocked startup is reported without falling
+back to a successful mock. Request bodies and responses can contain sensitive
+data and are retained with restricted permissions under `.gosim/findings`.
+`replay --mode exact` rebuilds the generated target and rejects changed source,
+harness or build identity before execution. `replay --mode regression` runs the
+same concrete case on a changed build.
+
 ## Inspect and replay a program finding
 
 Use the path printed by fuzz. In the fresh example directory you can run
@@ -95,6 +141,13 @@ Use the command's exit status. Save the JSON report and `.gosim/findings/`.
 | `--output` | `.gosim/findings` | Choose where retained findings are stored. |
 
 The worker module must declare GoSim's tool dependency and configuration.
+
+A positional package pattern such as `./...` switches `fuzz` to repository
+mode. `--test` and a package pattern are mutually exclusive; `--package`
+belongs to the named-test mode. In repository mode `--runs` and `--wall` cover
+workspace preparation and the whole campaign, including confirmation reruns.
+`everett discover ./...` previews the same targets without building or running
+them.
 
 A campaign is one fuzz command. It cycles through simulation seeds until a
 budget runs out. Without useful feedback it generates fresh inputs. After a

@@ -36,8 +36,9 @@ type Verdict struct {
 }
 
 type Artifact struct {
-	Identity Identity    `json:"identity"`
-	Program  *ProgramRun `json:"program"`
+	Identity Identity      `json:"identity"`
+	Program  *ProgramRun   `json:"program,omitempty"`
+	Repo     *RepoArtifact `json:"repo,omitempty"`
 }
 
 func decodeJSON(data []byte, dst any) error {
@@ -53,6 +54,15 @@ func decodeJSON(data []byte, dst any) error {
 }
 
 func (a Artifact) validate() error {
+	if a.Repo != nil {
+		if a.Program != nil {
+			return fmt.Errorf("artifact contains both a program run and a repository case")
+		}
+		if err := a.Repo.validate(a.Identity); err != nil {
+			return err
+		}
+		return nil
+	}
 	if a.Program == nil {
 		return fmt.Errorf("artifact does not contain a program run")
 	}

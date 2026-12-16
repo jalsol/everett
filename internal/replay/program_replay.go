@@ -28,6 +28,9 @@ func ReplayProgram(ctx context.Context, request Request) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	if artifact.Repo != nil {
+		return ReplayRepository(ctx, request.Mode, artifact), nil
+	}
 	if artifact.Program == nil {
 		return Summary{}, fmt.Errorf("artifact does not contain a program run")
 	}

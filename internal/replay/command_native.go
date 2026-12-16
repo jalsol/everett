@@ -8,34 +8,39 @@ import (
 )
 
 type Request struct {
-	Command  string
-	Mode     string
-	Artifact string
-	Output   string
-	Program  *ProgramRequest
+	Command    string
+	Mode       string
+	Artifact   string
+	Output     string
+	Program    *ProgramRequest
+	Repository *RepositoryRequest
 }
 
 type FindingReport struct {
-	Signature  ViolationSignature `json:"signature"`
-	Confirmed  bool               `json:"confirmed"`
-	Evidence   string             `json:"evidence"`
-	Artifact   string             `json:"artifact,omitempty"`
-	Replay     []string           `json:"replay,omitempty"`
-	Diagnostic string             `json:"diagnostic,omitempty"`
+	Signature    ViolationSignature `json:"signature"`
+	Confirmed    bool               `json:"confirmed"`
+	Evidence     string             `json:"evidence"`
+	Artifact     string             `json:"artifact,omitempty"`
+	Replay       []string           `json:"replay,omitempty"`
+	Diagnostic   string             `json:"diagnostic,omitempty"`
+	Origin       string             `json:"origin,omitempty"`
+	Target       string             `json:"target,omitempty"`
+	FailureClass string             `json:"failure_class,omitempty"`
 }
 
 type Summary struct {
-	Version  int                    `json:"version"`
-	Command  string                 `json:"command"`
-	Mode     string                 `json:"mode,omitempty"`
-	Result   string                 `json:"result"`
-	ExitCode int                    `json:"exit_code"`
-	Error    string                 `json:"error,omitempty"`
-	Artifact *Artifact              `json:"artifact,omitempty"`
-	Findings []FindingReport        `json:"findings,omitempty"`
-	Verdicts []Verdict              `json:"verdicts,omitempty"`
-	Required []string               `json:"required,omitempty"`
-	Program  *ProgramCampaignReport `json:"program,omitempty"`
+	Version    int                    `json:"version"`
+	Command    string                 `json:"command"`
+	Mode       string                 `json:"mode,omitempty"`
+	Result     string                 `json:"result"`
+	ExitCode   int                    `json:"exit_code"`
+	Error      string                 `json:"error,omitempty"`
+	Artifact   *Artifact              `json:"artifact,omitempty"`
+	Findings   []FindingReport        `json:"findings,omitempty"`
+	Verdicts   []Verdict              `json:"verdicts,omitempty"`
+	Required   []string               `json:"required,omitempty"`
+	Program    *ProgramCampaignReport `json:"program,omitempty"`
+	Repository *RepoCampaignReport    `json:"repository,omitempty"`
 }
 
 func NewSummary(command string, code int, reason string) Summary {

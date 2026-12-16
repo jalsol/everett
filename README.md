@@ -89,6 +89,92 @@ sed -i 's/int(byte(n))/int(uint16(n))/' byte_test.go
 Expect `"result": "satisfied"` and exit 0. Exit 2 means the run was invalid
 or incomplete.
 
+## Explore a repository
+
+Preview what Everett can exercise in any Go module without adding an Everett
+import, configuration or test to it:
+
+```sh
+everett discover ./...
+```
+
+The preview lists applications, ordinary tests, literal standard Go ServeMux
+routes and eligible free functions, with a reason for every unsupported
+signature. Discovery only reads the package listing and syntax; it does not run
+initializers or target code. Run it twice to see the same stable order.
+
+Fuzz the same repository with one command:
+
+```sh
+everett fuzz ./... --runs 20 --wall 2m --format text
+```
+
+Repository fuzzing copies the module into a disposable workspace, pins GoSim
+v0.9.2 and generates a same-package harness there. The original checkout is not
+edited, and the copy is removed when the campaign finishes or is cancelled.
+The copy is built with a Go 1.26 toolchain accepted by GoSim (`go1.26.9`),
+which Go tooling can download through `GOTOOLCHAIN`; the original module's
+`go.mod` is not changed.
+
+The campaign prioritizes applications, then gives reserved turns to ordinary
+tests and direct function calls:
+
+- **Applications**: compatible main packages register literal method and path
+  patterns with `Handle` or `HandleFunc` on the default or an explicit
+  `http.ServeMux`, then start with `http.ListenAndServe`,
+  `(*http.Server).ListenAndServe`, or `net.Listen("tcp", address)` followed by
+  `http.Serve`/`Server.Serve`. The generated client sends method-correct
+  requests through the simulated listener. Loopback and port `0` bindings are
+  mapped to simulated listeners. TLS, framework routers and dynamic route
+  patterns are outside this adapter; an undiscoverable route is reported as a
+  gap.
+- **Ordinary tests**: top-level `TestXxx(*testing.T)` functions run through
+  GoSim's test runner with the campaign seeds. They need no `scenario` import,
+  and cleanup and `t.Skip` behavior are preserved.
+- **Functions**: direct calls use scalar, string, byte slice, slice, struct and
+  bounded acyclic pointer arguments. The first turn uses zero values, then
+  bounded boundary and nested values. Generic functions, methods, variadics,
+  interfaces, maps, channels, function values and imported types are skipped
+  with a reason. Direct-call findings are labeled as component findings and do
+  not claim the function is reachable from HTTP.
+
+Requests include boundary, empty and malformed paths, queries and JSON bodies.
+After a successful create, matching `GET` and `DELETE` resource routes are
+grouped and run with the returned scalar id in overlapping simulated clients.
+Each case records its seed, resolved requests and handler-entry evidence.
+Handler entry, recovered panics, deliberate `http.ErrAbortHandler`, and plain
+HTTP 500 responses are kept separate: middleware rejects a request before
+dispatch, so it counts as an attempt but not as a reached handler.
+
+### Findings, limits and replay
+
+Every finding carries its origin (`application`, `test` or `component`), target,
+failure class, concrete case and seed. Everett requires two matching reruns for
+a panic, runtime failure, runtime-reported deadlock or test failure. A timeout,
+an unexplained worker loss, a harness fault or divergent confirmation remains
+incomplete. Exit 1 means a finding was confirmed; exit 2 means nothing ran or a
+runnable target was blocked or incomplete; exit 0 means the selected work
+finished without a confirmed finding. Gaps are listed even on success.
+
+Repository fuzzing is for trusted local repositories. It runs through GoSim's
+simulated network and filesystem and does not provision credentials or external
+services; an unavailable dependency is reported as blocked startup rather than
+replaced with a mock. Generated request bodies and responses can contain
+sensitive data, so evidence under `.gosim/findings` is written with restricted
+permissions. Naming, saving and replaying an artifact works as before:
+
+```sh
+casefile=$(find .gosim/findings -name finding-1.json -print -quit)
+everett inspect "$casefile"
+everett replay --mode exact "$casefile"
+everett replay --mode regression "$casefile"
+```
+
+Exact replay reconstructs the generated target in a fresh workspace and
+rejects changed source, harness or build identity before execution. Regression
+replay runs the same concrete case on a changed build. The workspace copy is
+gone, but the original module is the trusted local source used to rebuild it.
+
 ## Documentation
 
 - [User manual](docs/user-manual.md) — existing modules, CLI flags, CI and troubleshooting
