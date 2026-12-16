@@ -67,7 +67,10 @@ func (r *Runner) Teardown(ctx context.Context) error {
 	r.closed = true
 	active := make([]*Operation, 0, len(r.active))
 	for _, op := range r.active {
-		r.stopOperation(op)
+		if !op.result.Interrupted {
+			op.result.CancelRequested = true
+			r.stopOperation(op)
+		}
 		active = append(active, op)
 	}
 	r.mu.Unlock()
@@ -75,7 +78,6 @@ func (r *Runner) Teardown(ctx context.Context) error {
 }
 
 func (r *Runner) stopOperation(op *Operation) {
-	op.result.CancelRequested = true
 	op.cancel()
 	for _, entries := range op.milestones {
 		for i := range entries {
@@ -90,7 +92,7 @@ func (r *Runner) stopOperation(op *Operation) {
 func waitForOperations(ctx context.Context, active []*Operation) error {
 	for _, op := range active {
 		select {
-		case <-op.done:
+		case <-op.returned:
 		case <-ctx.Done():
 			return waitError(ctx.Err())
 		}

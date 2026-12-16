@@ -5,7 +5,7 @@
 - [x] 1.1 Confirm the replay gate passed, then add the action registry and operation handles. Verify Start returns before completion, cancellation is distinct from termination and Join reports the terminal result.
 - [x] 1.2 Add passive events, checkpoint occurrences, Await and Release. Exercise late waiters, repeated milestones, double release and completion with holds disabled.
 - [x] 1.3 Implement virtual-time waiting and bounded teardown. Test a coordinator wait cycle, an unexplained timeout and cleanup with pending holds, checking distinct results and no leaked work.
-- [ ] 1.4 Add graceful and crash restart paths with epoch-scoped identities. Confirm an old completion cannot unblock a new operation and committed obligations survive device restart.
+- [x] 1.4 Add graceful and crash restart paths with epoch-scoped identities. Confirm an old completion cannot unblock a new operation and committed obligations survive device restart.
 - [ ] 1.5 Record explicit causal edges and document each command with a runnable example. Verify equal timestamps alone generate no causal edge.
 
 ## 2. Observe and evaluate guarantees

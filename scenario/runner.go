@@ -24,16 +24,17 @@ type Action struct {
 }
 
 type Runner struct {
-	mu        sync.Mutex
-	actions   map[string]Action
-	machine   string
-	epoch     uint64
-	next      uint64
-	holds     bool
-	sequence  uint64
-	active    map[ID]*Operation
-	closed    bool
-	waitLimit time.Duration
+	mu         sync.Mutex
+	actions    map[string]Action
+	machine    string
+	epoch      uint64
+	next       uint64
+	holds      bool
+	sequence   uint64
+	active     map[ID]*Operation
+	closed     bool
+	restarting bool
+	waitLimit  time.Duration
 }
 
 func New(machine string) *Runner {
@@ -62,6 +63,7 @@ type Operation struct {
 	runner     *Runner
 	cancel     context.CancelFunc
 	done       chan struct{}
+	returned   chan struct{}
 	result     Result
 }
 
@@ -70,6 +72,7 @@ func (op *Operation) ID() ID { return op.id }
 // Result distinguishes a cancellation request from the action's terminal error.
 type Result struct {
 	CancelRequested bool
+	Interrupted     bool
 	Err             error
 }
 
@@ -86,22 +89,25 @@ func (r *Runner) Start(name, argument string) (*Operation, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
-	if r.closed {
+	if r.closed || r.restarting {
 		r.mu.Unlock()
 		cancel()
-		return nil, errors.New("scenario is closed")
+		return nil, errors.New("scenario is closed or restarting")
 	}
 	r.next++
-	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, ctx: ctx, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), milestones: make(map[string][]milestone)}
+	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, ctx: ctx, cancel: cancel, done: make(chan struct{}), returned: make(chan struct{}), changed: make(chan struct{}), milestones: make(map[string][]milestone)}
 	r.active[op.id] = op
 	r.mu.Unlock()
 	go func() {
 		defer cancel()
 		err := action.Run(ctx, op, argument)
 		r.mu.Lock()
-		op.result.Err = err
+		if !op.result.Interrupted {
+			op.result.Err = err
+			close(op.done)
+		}
 		delete(r.active, op.id)
-		close(op.done)
+		close(op.returned)
 		r.mu.Unlock()
 	}()
 	return op, nil
