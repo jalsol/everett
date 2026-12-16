@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sync"
 	"testing"
@@ -94,4 +95,72 @@ func TestFaultControllerAppliesAndReverts(t *testing.T) {
 		t.Fatalf("paused controller scheduled a fault: before %d after %d", before, after)
 	}
 	controller.run.paused = false
+}
+
+func TestFaultPauseRecordsActiveFault(t *testing.T) {
+	applier := &recordingApplier{}
+	profile := testprotocol.FaultProfile{
+		Version: testprotocol.FaultProfileVersion,
+		Classes: []testprotocol.FaultClass{{
+			Class: testprotocol.FaultNetworkPartition, Targets: []string{"10.0.0.1->10.0.0.2"},
+			Rate: 1, MinDurationNS: int64(100 * faultTickInterval), MaxDurationNS: int64(100 * faultTickInterval),
+		}},
+	}
+	controller := testFaultController(t, profile, 1, applier)
+	controller.tick(1)
+	controller.run.faults = controller
+	ctx := &WorkloadContext{run: controller.run}
+	ctx.PauseFaults()
+	if len(controller.run.pauseActive) != 1 || controller.run.pauseActive[0] != "network-partition@10.0.0.1->10.0.0.2" {
+		t.Fatalf("pause start did not record the active fault: %v", controller.run.pauseActive)
+	}
+	before := len(controller.faults())
+	controller.tick(20) // The active partition expires while paused; no new fault may start.
+	if after := len(controller.faults()); after != before {
+		t.Fatalf("new fault started during pause: %d -> %d", before, after)
+	}
+	ctx.ResumeFaults()
+	if len(controller.run.pauses) != 1 || len(controller.run.pauses[0].Active) != 1 {
+		t.Fatalf("pause evidence: %+v", controller.run.pauses)
+	}
+}
+
+func TestFaultHooks(t *testing.T) {
+	profile := testprotocol.FaultProfile{
+		Version: testprotocol.FaultProfileVersion,
+		Classes: []testprotocol.FaultClass{{Class: testprotocol.FaultHook, Rate: 1, Targets: []string{"custom"}}},
+	}
+	controller := testFaultController(t, profile, 1, &recordingApplier{})
+	calls := 0
+	ctx := &WorkloadContext{run: controller.run}
+	ctx.AddFaultHook("sample", func() error {
+		calls++
+		return nil
+	})
+	controller.tick(1)
+	if calls != 1 {
+		t.Fatalf("hook calls = %d", calls)
+	}
+	faults := controller.faults()
+	if len(faults) != 1 || faults[0].Class != testprotocol.FaultHook || faults[0].Target != "sample" || faults[0].Detail != "ok" {
+		t.Fatalf("hook evidence: %+v", faults)
+	}
+	for name, hook := range map[string]func() error{
+		"error": func() error { return fmt.Errorf("dependency failed") },
+		"panic": func() error { panic("hook panic") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			controller := testFaultController(t, profile, 1, &recordingApplier{})
+			ctx := &WorkloadContext{run: controller.run}
+			ctx.AddFaultHook("failing", hook)
+			controller.tick(1)
+			if err := controller.run.invalidErr(); err == nil {
+				t.Fatal("hook failure was not incomplete")
+			}
+			faults := controller.faults()
+			if len(faults) != 1 || faults[0].Detail == "ok" {
+				t.Fatalf("hook failure evidence: %+v", faults)
+			}
+		})
+	}
 }

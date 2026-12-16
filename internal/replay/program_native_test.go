@@ -56,6 +56,11 @@ func workload() scenario.Workload {
 			ctx.Bytes(4)
 			ctx.Coverage("value-read")
 			ctx.GuidanceNumber("seed-random", float64(rand.IntN(1000000)), scenario.Higher)
+			ctx.AddFaultHook("sample-hook", func() error { return nil })
+			time.Sleep(30 * time.Millisecond)
+			ctx.PauseFaults()
+			time.Sleep(20 * time.Millisecond)
+			ctx.ResumeFaults()
 			ctx.Always("value", true)
 			return nil
 		},
@@ -89,6 +94,17 @@ func TestViolation(t *testing.T) {
 		Properties: []scenario.Property{{ID: "violated", Kind: scenario.Always}},
 		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
 			ctx.Always("violated", false, "intentional violation")
+			return nil
+		},
+	})
+}
+
+func TestHookFailure(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "hook", Kind: scenario.Always}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			ctx.AddFaultHook("broken", func() error { return fmt.Errorf("broken hook") })
+			time.Sleep(50 * time.Millisecond)
 			return nil
 		},
 	})
@@ -247,5 +263,29 @@ func TestRunProgramWorker(t *testing.T) {
 	}
 	if _, err := run("TestNoFrame", 1); err == nil || !strings.Contains(err.Error(), "missing workload response frame") {
 		t.Fatalf("missing frame should be incomplete: %v", err)
+	}
+	hookProfile := testprotocol.FaultProfile{
+		Version: testprotocol.FaultProfileVersion,
+		Classes: []testprotocol.FaultClass{{Class: testprotocol.FaultHook, Rate: 1}},
+	}
+	request := testprotocol.WorkloadRequest{
+		Version: testprotocol.WorkloadVersion, Test: "TestProduct", Seed: 4,
+		InputSeed: 7, Mode: testprotocol.ModeSearch,
+		Features: worker.Identity.Features, FaultProfile: &hookProfile,
+	}
+	injected, err := worker.run(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(injected.Program.Faults) == 0 || len(injected.Program.Pauses) == 0 {
+		t.Fatalf("hook and pause evidence: faults=%+v pauses=%+v", injected.Program.Faults, injected.Program.Pauses)
+	}
+	hookWorker, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestHookFailure"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Test = "TestHookFailure"
+	if _, err := hookWorker.run(t.Context(), request); err == nil || !strings.Contains(err.Error(), "fault hook") {
+		t.Fatalf("hook failure should be incomplete: %v", err)
 	}
 }

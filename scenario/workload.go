@@ -130,6 +130,7 @@ type workloadRun struct {
 	hooks       []faultHook
 	paused      bool
 	pauseStart  time.Duration
+	pauseActive []string
 	invalid     string
 	local       bool
 	tape        *decisionTape
@@ -391,6 +392,7 @@ func (c *WorkloadContext) PauseFaults() {
 	}
 	c.run.paused = true
 	c.run.pauseStart = c.run.elapsed()
+	c.run.pauseActive = c.run.activeFaults()
 }
 
 // ResumeFaults resumes environment fault injection after a pause.
@@ -404,9 +406,13 @@ func (c *WorkloadContext) ResumeFaults() {
 		return
 	}
 	c.run.paused = false
+	active := append(slices.Clone(c.run.pauseActive), c.run.activeFaults()...)
+	slices.Sort(active)
+	active = slices.Compact(active)
 	c.run.pauses = append(c.run.pauses, FaultPause{
-		Start: c.run.pauseStart, End: c.run.elapsed(), Active: c.run.activeFaults(),
+		Start: c.run.pauseStart, End: c.run.elapsed(), Active: active,
 	})
+	c.run.pauseActive = nil
 }
 
 func (r *workloadRun) activeFaults() []string {
@@ -448,9 +454,13 @@ func (r *workloadRun) finish() []string {
 	defer r.mu.Unlock()
 	if r.paused {
 		r.paused = false
+		active := append(slices.Clone(r.pauseActive), r.activeFaults()...)
+		slices.Sort(active)
+		active = slices.Compact(active)
 		r.pauses = append(r.pauses, FaultPause{
-			Start: r.pauseStart, End: r.elapsed(), Active: r.activeFaults(),
+			Start: r.pauseStart, End: r.elapsed(), Active: active,
 		})
+		r.pauseActive = nil
 	}
 	var failures []string
 	for _, evaluation := range r.evaluations {
