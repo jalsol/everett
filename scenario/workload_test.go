@@ -3,6 +3,8 @@ package scenario
 import (
 	"context"
 	"testing"
+
+	"github.com/jalsol/everett/internal/testprotocol"
 )
 
 func TestWorkloadValidation(t *testing.T) {
@@ -84,5 +86,56 @@ func TestWorkloadContextEvidence(t *testing.T) {
 	}
 	if len(run.coverage) != 1 || len(run.guidance) != 3 || len(run.pauses) != 1 || len(run.activeHooks()) != 1 {
 		t.Fatalf("missing evidence: %+v", run)
+	}
+}
+
+func TestWorkloadPlainGoTest(t *testing.T) {
+	RunWorkload(t, Workload{
+		Properties: []Property{{ID: "value", Kind: Always}},
+		Run: func(_ context.Context, ctx *WorkloadContext) error {
+			ctx.Always("value", true)
+			return nil
+		},
+	})
+}
+
+func TestWorkloadPlatformHandler(t *testing.T) {
+	workload := Workload{
+		Properties: []Property{{ID: "value", Kind: Always}},
+		Run: func(_ context.Context, ctx *WorkloadContext) error {
+			ctx.SetupComplete()
+			ctx.Event("tested", map[string]string{"value": "1"})
+			ctx.Always("value", true)
+			ctx.Coverage("tested")
+			ctx.GuidanceNumber("depth", 4, Higher)
+			return nil
+		},
+	}
+	request := testprotocol.WorkloadRequest{
+		Version: testprotocol.WorkloadVersion, Test: "TestWorkloadPlatformHandler",
+		Mode: testprotocol.ModeSearch,
+	}
+	response, err := executeWorkloadPlatform(context.Background(), workload, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Invalid != "" || len(response.Evaluations) != 1 || len(response.Events) != 2 ||
+		len(response.Coverage) != 1 || len(response.Guidance) != 1 {
+		t.Fatalf("platform evidence: %+v", response)
+	}
+	local, err := newWorkloadRun(workload, true, t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workload.Run(context.Background(), &WorkloadContext{run: local}); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.evaluations) != len(response.Evaluations) ||
+		local.evaluations[0].Property != response.Evaluations[0].Property ||
+		local.evaluations[0].Condition != response.Evaluations[0].Condition ||
+		len(local.events) != len(response.Events) ||
+		len(local.coverage) != len(response.Coverage) ||
+		len(local.guidance) != len(response.Guidance) {
+		t.Fatalf("local evidence %+v differs from platform %+v", local, response)
 	}
 }

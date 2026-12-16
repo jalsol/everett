@@ -3,14 +3,159 @@ package scenario
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
+
+	"github.com/jalsol/everett/internal/testprotocol"
 )
 
-func runWorkloadPlatform(t *testing.T, ctx context.Context, workload Workload, request string) {
+func runWorkloadPlatform(t *testing.T, ctx context.Context, workload Workload, requestText string) {
 	t.Helper()
-	_, err := newWorkloadRun(workload, false, t)
+	request, err := testprotocol.DecodeWorkloadRequest([]byte(requestText))
+	if err != nil {
+		// The runner validates requests before launching a worker. A malformed
+		// request never executes the workload.
+		t.Fatal(err)
+	}
+	response, err := executeWorkloadPlatform(ctx, workload, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Fatal(fmt.Sprintf("Everett workload request is not supported yet: %d bytes", len(request)))
+	frame, err := testprotocol.FrameWorkloadResponse(response)
+	if err != nil {
+		// Keep one bounded marked response even when evidence overflowed.
+		fallback := testprotocol.WorkloadResponse{
+			Version: testprotocol.WorkloadVersion, Test: request.Test,
+			Properties: response.Properties,
+			Invalid:    "workload response could not be encoded: " + err.Error(),
+		}
+		frame, err = testprotocol.FrameWorkloadResponse(fallback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response = fallback
+	}
+	if _, err := os.Stdout.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func executeWorkloadPlatform(ctx context.Context, workload Workload, request testprotocol.WorkloadRequest) (testprotocol.WorkloadResponse, error) {
+	run, err := newWorkloadRun(workload, false, nil)
+	if err != nil {
+		return testprotocol.WorkloadResponse{}, err
+	}
+	response := testprotocol.WorkloadResponse{
+		Version:    testprotocol.WorkloadVersion,
+		Test:       request.Test,
+		Properties: propertiesToProtocol(run.catalog),
+	}
+	if !sameCatalog(request.Properties, response.Properties) {
+		response.Invalid = "workload property catalog does not match the requested catalog"
+	}
+	if response.Invalid == "" {
+		workloadContext := &WorkloadContext{run: run}
+		runErr := workload.Run(ctx, workloadContext)
+		if err := run.invalidErr(); err != nil {
+			response.Invalid = err.Error()
+		} else if runErr != nil {
+			response.Invalid = "workload returned error: " + runErr.Error()
+		}
+		run.finish()
+	}
+	response.Evaluations = evaluationsToProtocol(run.evaluations)
+	response.Events = eventsToProtocol(run.events)
+	response.Coverage = coverageToProtocol(run.coverage)
+	response.Guidance = guidanceToProtocol(run.guidance)
+	response.Pauses = pausesToProtocol(run.pauses)
+	return response, nil
+}
+
+func propertiesToProtocol(properties []Property) []testprotocol.Property {
+	result := make([]testprotocol.Property, 0, len(properties))
+	for _, property := range properties {
+		result = append(result, testprotocol.Property{ID: property.ID, Kind: string(property.Kind)})
+	}
+	return result
+}
+
+func propertiesFromProtocol(properties []testprotocol.Property) []Property {
+	result := make([]Property, 0, len(properties))
+	for _, property := range properties {
+		result = append(result, Property{ID: property.ID, Kind: PropertyKind(property.Kind)})
+	}
+	return result
+}
+
+func sameCatalog(left, right []testprotocol.Property) bool {
+	if len(left) == 0 {
+		return true
+	}
+	if len(left) != len(right) {
+		return false
+	}
+	kinds := make(map[string]string, len(left))
+	for _, property := range left {
+		kinds[property.ID] = property.Kind
+	}
+	for _, property := range right {
+		if kinds[property.ID] != property.Kind {
+			return false
+		}
+	}
+	return true
+}
+
+func evaluationsToProtocol(evaluations []AssertionEvaluation) []testprotocol.Evaluation {
+	result := make([]testprotocol.Evaluation, 0, len(evaluations))
+	for _, evaluation := range evaluations {
+		result = append(result, testprotocol.Evaluation{
+			Property: evaluation.Property, Kind: string(evaluation.Kind),
+			Condition: evaluation.Condition, Detail: evaluation.Detail, AtNS: evaluation.At.Nanoseconds(),
+		})
+	}
+	return result
+}
+
+func eventsToProtocol(events []LifecycleEvent) []testprotocol.LifecycleEvent {
+	result := make([]testprotocol.LifecycleEvent, 0, len(events))
+	for _, event := range events {
+		result = append(result, testprotocol.LifecycleEvent{
+			Name: event.Name, Fields: event.Fields, Setup: event.Setup, AtNS: event.At.Nanoseconds(),
+		})
+	}
+	return result
+}
+
+func coverageToProtocol(points []CoveragePoint) []testprotocol.CoveragePoint {
+	result := make([]testprotocol.CoveragePoint, 0, len(points))
+	for _, point := range points {
+		result = append(result, testprotocol.CoveragePoint{Name: point.Name, AtNS: point.At.Nanoseconds()})
+	}
+	return result
+}
+
+func guidanceToProtocol(values []GuidanceValue) []testprotocol.GuidanceValue {
+	result := make([]testprotocol.GuidanceValue, 0, len(values))
+	for _, value := range values {
+		result = append(result, testprotocol.GuidanceValue{
+			Name: value.Name, Kind: string(value.Kind), Direction: string(value.Direction),
+			Number: value.Number, Bool: value.Bool, JSON: value.JSON, AtNS: value.At.Nanoseconds(),
+		})
+	}
+	return result
+}
+
+func pausesToProtocol(pauses []FaultPause) []testprotocol.FaultPause {
+	result := make([]testprotocol.FaultPause, 0, len(pauses))
+	for _, pause := range pauses {
+		result = append(result, testprotocol.FaultPause{
+			StartNS: pause.Start.Nanoseconds(), EndNS: pause.End.Nanoseconds(), Active: pause.Active,
+		})
+	}
+	return result
+}
+
+func formatCatalog(properties []testprotocol.Property) string {
+	return fmt.Sprintf("%d properties", len(properties))
 }
