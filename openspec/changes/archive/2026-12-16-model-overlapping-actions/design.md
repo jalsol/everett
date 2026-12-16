@@ -2,7 +2,7 @@
 
 ## Context
 
-Depends on [verified replay](../prove-gosim-replay/proposal.md). The collector can lose a record if completion of an older batch clears the entire queue. This fixture exercises the [operation contract](specs/async-scenarios/spec.md) and [property contract](specs/property-evaluation/spec.md) with the same history.
+Depends on [verified replay](../2026-12-16-prove-gosim-replay/proposal.md). The collector can lose a record if completion of an older batch clears the entire queue. This fixture exercises the [operation contract](specs/async-scenarios/spec.md) and [property contract](specs/property-evaluation/spec.md) with the same history.
 
 ## Goals / Non-Goals
 

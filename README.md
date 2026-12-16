@@ -16,9 +16,9 @@ Everett should discover both completion orders from the available actions, show 
 
 | Change | Question to answer | Review |
 | --- | --- | --- |
-| 1. [Prove GoSim replay](openspec/changes/prove-gosim-replay/proposal.md) | Can an unmodified worker reproduce a history and verify a shared prefix across different endings? | [Design](openspec/changes/prove-gosim-replay/design.md) · [Spec](openspec/changes/prove-gosim-replay/specs/scenario-replay/spec.md) · [Tasks](openspec/changes/prove-gosim-replay/tasks.md) |
-| 2. [Model overlapping actions](openspec/changes/model-overlapping-actions/proposal.md) | Can a small Go SDK coordinate concurrent work and distinguish a lost record from a stalled test? | [Design](openspec/changes/model-overlapping-actions/design.md) · [Actions](openspec/changes/model-overlapping-actions/specs/async-scenarios/spec.md) · [Properties](openspec/changes/model-overlapping-actions/specs/property-evaluation/spec.md) · [Tasks](openspec/changes/model-overlapping-actions/tasks.md) |
-| 3. [Explore scenario branches](openspec/changes/explore-scenario-branches/proposal.md) | Can Everett discover the failure without a supplied failing script and retain it as a CI regression? | [Design](openspec/changes/explore-scenario-branches/design.md) · [Search](openspec/changes/explore-scenario-branches/specs/scenario-exploration/spec.md) · [Regression](openspec/changes/explore-scenario-branches/specs/regression-workflow/spec.md) · [Tasks](openspec/changes/explore-scenario-branches/tasks.md) |
+| 1. [Prove GoSim replay](openspec/changes/archive/2026-12-16-prove-gosim-replay/proposal.md) | Can an unmodified worker reproduce a history and verify a shared prefix across different endings? | [Design](openspec/changes/archive/2026-12-16-prove-gosim-replay/design.md) · [Spec](openspec/specs/scenario-replay/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-prove-gosim-replay/tasks.md) |
+| 2. [Model overlapping actions](openspec/changes/archive/2026-12-16-model-overlapping-actions/proposal.md) | Can a small Go SDK coordinate concurrent work and distinguish a lost record from a stalled test? | [Design](openspec/changes/archive/2026-12-16-model-overlapping-actions/design.md) · [Actions](openspec/specs/async-scenarios/spec.md) · [Properties](openspec/specs/property-evaluation/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-model-overlapping-actions/tasks.md) |
+| 3. [Explore scenario branches](openspec/changes/archive/2026-12-16-explore-scenario-branches/proposal.md) | Can Everett discover the failure without a supplied failing script and retain it as a CI regression? | [Design](openspec/changes/archive/2026-12-16-explore-scenario-branches/design.md) · [Search](openspec/specs/scenario-exploration/spec.md) · [Regression](openspec/specs/regression-workflow/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-explore-scenario-branches/tasks.md) |
 
 All three changes have shipped in this prototype. The exploration benchmark compares guided selection with the uniform baseline under equal budgets.
 
@@ -50,14 +50,13 @@ Run `./scripts/everett-demo.sh` on Linux amd64 to discover the synthetic
 collector failure, inspect the saved evidence, and replay it.
 [Demo, benchmark, and CI commands](docs/exploration.md)
 
-## Review the plans
+## Review the specs and archived plans
 
 With OpenSpec installed, run these commands from the checkout.
 
 ```sh
-openspec list
-openspec status --all
-openspec validate --all --strict
+openspec list --specs
+openspec validate --specs --strict
 ```
 
-OpenSpec tracks the remaining implementation tasks. Passing the simulator's checks will provide evidence for the histories exercised within its model. Hardware timing, physical flash durability and fleet behavior need separate validation.
+The main specs describe Everett’s behavior. The archived plans record the implementation tasks. The simulator’s checks provide evidence for the histories exercised within its model. Hardware timing, physical flash durability and fleet behavior need separate validation.

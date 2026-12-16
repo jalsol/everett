@@ -2,7 +2,7 @@
 
 ## Context
 
-Depends on [replay](../prove-gosim-replay/proposal.md) and [overlap controls](../model-overlapping-actions/proposal.md). The first result worth shipping is a developer finding the dropped record from a set of supported operations, reducing that finding and verifying a fix.
+Depends on [replay](../2026-12-16-prove-gosim-replay/proposal.md) and [overlap controls](../2026-12-16-model-overlapping-actions/proposal.md). The first result worth shipping is a developer finding the dropped record from a set of supported operations, reducing that finding and verifying a fix.
 
 ## Goals / Non-Goals
 
