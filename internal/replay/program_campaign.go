@@ -123,38 +123,37 @@ func RunProgram(ctx context.Context, request Request) (Summary, error) {
 	resolved := *options
 	resolved.Project = worker.Target
 	campaign := runProgramCampaign(ctx, worker, resolved)
-	summary := NewSummary("fuzz", 0, "")
-	if campaign.Stop == "wall-time-limit" {
-		summary = NewSummary("fuzz", 2, "campaign stopped at the wall-time limit")
-	}
-	for _, history := range campaign.Histories {
-		if history.Error != "" {
-			summary = NewSummary("fuzz", 2, "campaign incomplete: "+history.Error)
-			break
-		}
-	}
-	summary.Program = &campaign
-	summary.Verdicts = campaign.Verdicts
-	for _, property := range catalogFromVerdicts(campaign.Verdicts) {
-		summary.Required = append(summary.Required, property)
-	}
 	findings, err := retainProgramFindings(ctx, worker.run, campaign, options.Output)
 	if err != nil {
 		return Summary{}, err
 	}
-	summary.Findings = findings
+	return programCampaignSummary(&campaign, findings), nil
+}
+
+func programCampaignSummary(campaign *ProgramCampaignReport, findings []FindingReport) Summary {
+	code, reason := programVerdictResult(campaign.Verdicts)
 	confirmed := false
 	for _, finding := range findings {
 		confirmed = confirmed || finding.Confirmed
 	}
-	if confirmed {
-		summary = NewSummary("fuzz", 1, "")
-		summary.Program, summary.Verdicts, summary.Required, summary.Findings = &campaign, campaign.Verdicts, summary.Required, findings
-	} else if len(findings) != 0 && summary.ExitCode == 0 {
-		summary = NewSummary("fuzz", 2, "program finding was not confirmed")
-		summary.Program, summary.Verdicts, summary.Required, summary.Findings = &campaign, campaign.Verdicts, summary.Required, findings
+	switch {
+	case confirmed:
+		code, reason = 1, ""
+	case code == 1:
+		code, reason = 2, "property violation was not confirmed"
 	}
-	return summary, nil
+	for _, history := range campaign.Histories {
+		if history.Error != "" && code != 1 {
+			code, reason = 2, "campaign incomplete: "+history.Error
+			break
+		}
+	}
+	summary := NewSummary("fuzz", code, reason)
+	summary.Program = campaign
+	summary.Verdicts = campaign.Verdicts
+	summary.Required = catalogFromVerdicts(campaign.Verdicts)
+	summary.Findings = findings
+	return summary
 }
 
 func catalogFromVerdicts(verdicts []Verdict) []string {

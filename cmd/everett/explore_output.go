@@ -21,6 +21,13 @@ func renderExploration(summary replay.Summary, executable string, trace bool) st
 			}
 			fmt.Fprintf(&out, "  seed %d: %d decisions, %d evaluations\n", history.Seed, len(history.Decisions), len(history.Evaluations))
 		}
+		for _, verdict := range summary.Verdicts {
+			status := "unexercised"
+			if verdict.Property != nil {
+				status = string(verdict.Property.Status)
+			}
+			fmt.Fprintf(&out, "  %s: %s\n", verdict.Name, status)
+		}
 	}
 	if summary.Campaign != nil {
 		if project := summary.Campaign.Project; project != nil {
@@ -62,20 +69,36 @@ func renderExploration(summary replay.Summary, executable string, trace bool) st
 			fmt.Fprintf(&out, "  Could not read the saved sequence: %s\n", inspection.Error)
 		} else {
 			artifact := inspection.Artifact
-			actions := make([]string, 0, len(artifact.Scenario.Decisions))
-			for _, decision := range artifact.Scenario.Decisions {
-				actions = append(actions, decisionText(decision))
-			}
-			fmt.Fprintf(&out, "  Order: %s\n", strings.Join(actions, " -> "))
-			if trace {
-				fmt.Fprintln(&out, "  Recorded events")
-				operations := make(map[scenario.ID]string)
-				for _, record := range artifact.Expected.Records {
-					fmt.Fprintf(&out, "    %d. %s\n", record.Sequence, traceLine(record, operations))
+			if program := artifact.Program; program != nil {
+				fmt.Fprintf(&out, "  Seed: %d\n", program.Seed)
+				fmt.Fprintf(&out, "  Decisions: %d\n", len(program.Decisions))
+				if program.FaultProfile != nil {
+					fmt.Fprintf(&out, "  Fault profile: %d classes, %d injections\n",
+						len(program.FaultProfile.Classes), len(program.Faults))
 				}
-			}
-			if peer := inspection.PeerEvidence; peer != nil && peer.FollowUpUploads != nil {
-				fmt.Fprintf(&out, "  Follow-up expected %v, received %v\n", peer.ExpectedFollowUp, peer.FollowUpUploads)
+				for _, verdict := range program.Verdicts {
+					status := "unexercised"
+					if verdict.Property != nil {
+						status = string(verdict.Property.Status)
+					}
+					fmt.Fprintf(&out, "  %s: %s\n", verdict.Name, status)
+				}
+			} else {
+				actions := make([]string, 0, len(artifact.Scenario.Decisions))
+				for _, decision := range artifact.Scenario.Decisions {
+					actions = append(actions, decisionText(decision))
+				}
+				fmt.Fprintf(&out, "  Order: %s\n", strings.Join(actions, " -> "))
+				if trace {
+					fmt.Fprintln(&out, "  Recorded events")
+					operations := make(map[scenario.ID]string)
+					for _, record := range artifact.Expected.Records {
+						fmt.Fprintf(&out, "    %d. %s\n", record.Sequence, traceLine(record, operations))
+					}
+				}
+				if peer := inspection.PeerEvidence; peer != nil && peer.FollowUpUploads != nil {
+					fmt.Fprintf(&out, "  Follow-up expected %v, received %v\n", peer.ExpectedFollowUp, peer.FollowUpUploads)
+				}
 			}
 		}
 		fmt.Fprintf(&out, "  Replay: %s replay --mode exact %s\n", shellQuote(executable), shellQuote(finding.Artifact))

@@ -68,6 +68,27 @@ func TestProduct(t *testing.T) {
 		},
 	})
 }
+
+func TestViolation(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "value", Kind: scenario.Always}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			ctx.Int(1, 5)
+			ctx.Always("value", false, "intentional violation")
+			return nil
+		},
+	})
+}
+
+func TestIncomplete(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "sometimes", Kind: scenario.Sometimes}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			ctx.Sometimes("sometimes", false)
+			return nil
+		},
+	})
+}
 `)
 	summary, _ := dispatch([]string{"fuzz", "--test", "TestProduct", "--package", "./product",
 		"--seeds", "1", "--runs", "1", "--wall", "10s", "--output", filepath.Join(project, "findings")})
@@ -81,5 +102,37 @@ func TestProduct(t *testing.T) {
 	}
 	if !strings.Contains(renderExploration(summary, ".gosim/everett", false), "Program: TestProduct") {
 		t.Fatal("text report does not identify the program")
+	}
+
+	violation, _ := dispatch([]string{"fuzz", "--test", "TestViolation", "--package", "./product",
+		"--seeds", "1", "--runs", "1", "--wall", "10s", "--format", "text",
+		"--output", filepath.Join(project, ".gosim", "violations")})
+	if violation.ExitCode != 1 || len(violation.Findings) != 1 || !violation.Findings[0].Confirmed {
+		t.Fatalf("violation campaign: %+v", violation)
+	}
+	if len(violation.Findings[0].Replay) != 5 || violation.Findings[0].Replay[0] != "everett" ||
+		violation.Findings[0].Replay[3] != "exact" {
+		t.Fatalf("replay command: %+v", violation.Findings[0].Replay)
+	}
+	text := renderExploration(violation, ".gosim/everett", false)
+	if !strings.Contains(text, "Confirmed violation of value") || !strings.Contains(text, "Replay:") ||
+		!strings.Contains(text, "--mode exact") {
+		t.Fatalf("text report lacks the replay command:\n%s", text)
+	}
+	artifact := violation.Findings[0].Artifact
+	inspected, _ := dispatch([]string{"inspect", artifact})
+	if inspected.Artifact == nil || inspected.Artifact.Program == nil ||
+		inspected.Artifact.Program.Seed != 1 || len(inspected.Artifact.Program.Decisions) != 1 {
+		t.Fatalf("program inspect: %+v", inspected)
+	}
+	replayed, _ := dispatch([]string{"replay", "--mode", "exact", artifact})
+	if replayed.ExitCode != 1 || replayed.Artifact == nil || replayed.Artifact.Program == nil {
+		t.Fatalf("program exact replay: %+v", replayed)
+	}
+
+	incomplete, _ := dispatch([]string{"fuzz", "--test", "TestIncomplete", "--package", "./product",
+		"--seeds", "1", "--runs", "1", "--wall", "10s", "--output", filepath.Join(project, ".gosim", "incomplete")})
+	if incomplete.ExitCode != 2 || !strings.Contains(incomplete.Error, "required property") {
+		t.Fatalf("incomplete campaign: %+v", incomplete)
 	}
 }
