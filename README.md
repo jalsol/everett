@@ -4,7 +4,7 @@
 
 Everett is a proposed Go testing tool for exploring how overlapping operations affect application correctness. The first target is an offline collector that can run on a laptop with synthetic data.
 
-**Status** — Planning only. The GoSim backend and replay guarantees still need experimental verification.
+**Status** — The GoSim replay experiment is in progress. The runtime-only worker runs both collector continuations.
 
 ## First demonstration
 
@@ -22,6 +22,21 @@ Everett should discover both completion orders from the available actions, show 
 
 Start with the replay experiment. Proceed to the SDK once the repeatability matrix passes. Keep coverage-guided search accountable to a random baseline under equal budgets.
 
+## Run the replay experiment
+
+Use Linux amd64 with a C compiler for GoSim's SQLite build cache. The experiment uses Go 1.26.12, GoSim v0.9.2 (commit `64ac3b2a20806bb4f9470232e12fabdfd5d13852`), and the runtime-only `rt` feature in `gosim.json`. Run from the checkout root.
+
+```sh
+export GOTOOLCHAIN=go1.26.12
+go version
+go list -m github.com/neria-cloud/gosim
+go mod download
+GOPROXY=off go tool gosim build-tests ./internal/replay
+GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/replay
+```
+
+The first commands can download the pinned toolchain and dependencies. The build and native test use the local module cache. The linker flag allows GoSim's runtime linknames in the native test driver. Set `GOTOOLCHAIN` in the shell running these commands to select the compiler for this experiment.
+
 ## Review the plans
 
 With OpenSpec installed, run these commands from the checkout.
@@ -32,4 +47,4 @@ openspec status --all
 openspec validate --all --strict
 ```
 
-The specs are proposed changes. Implementation tasks remain open. Passing the simulator's checks will provide evidence for the histories exercised within its model. Hardware timing, physical flash durability and fleet behavior need separate validation.
+OpenSpec tracks the remaining implementation tasks. Passing the simulator's checks will provide evidence for the histories exercised within its model. Hardware timing, physical flash durability and fleet behavior need separate validation.
