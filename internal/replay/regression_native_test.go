@@ -55,7 +55,7 @@ func TestCrossBuildReplay(t *testing.T) {
 	for _, name := range []string{"go.mod", "go.sum", "gosim.json"} {
 		copyInput(filepath.Join("..", "..", name), filepath.Join(checkout, name))
 	}
-	for _, dir := range []string{"scenario", filepath.Join("examples", "collector")} {
+	for _, dir := range []string{"scenario", filepath.Join("internal", "testprotocol"), filepath.Join("internal", "replay", "collectorscenario"), filepath.Join("examples", "collector")} {
 		if err := os.CopyFS(filepath.Join(checkout, dir), os.DirFS(filepath.Join("..", "..", dir))); err != nil {
 			t.Fatal(err)
 		}

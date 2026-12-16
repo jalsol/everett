@@ -24,11 +24,8 @@ import (
 )
 
 const (
-	programArtifactVersion = 1
-	programTestID          = "program"
-	programTrace           = "program-v1"
-	gosimToolPath          = "github.com/neria-cloud/gosim/cmd/gosim"
-	gosimModulePath        = "github.com/neria-cloud/gosim"
+	gosimToolPath   = "github.com/neria-cloud/gosim/cmd/gosim"
+	gosimModulePath = "github.com/neria-cloud/gosim"
 )
 
 // gosimIdentity mirrors the canonical identity emitted by GoSim's lookup-test.

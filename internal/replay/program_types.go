@@ -1,5 +1,3 @@
-//go:build !sim
-
 package replay
 
 import (
@@ -9,6 +7,11 @@ import (
 	"fmt"
 
 	"github.com/jalsol/everett/internal/testprotocol"
+)
+
+const (
+	programArtifactVersion = 1
+	programTrace           = "program-v1"
 )
 
 // ProgramRun is the recorded evidence for one ordinary-program execution.
