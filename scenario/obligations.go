@@ -36,3 +36,12 @@ func (o *Obligations) acknowledge(record string) {
 	defer o.mu.Unlock()
 	delete(o.pending, record)
 }
+
+// Delivered removes the exact records confirmed by an independent peer.
+func (o *Obligations) Delivered(records []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, record := range records {
+		delete(o.pending, record)
+	}
+}
