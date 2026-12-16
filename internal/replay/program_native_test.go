@@ -5,9 +5,12 @@ package replay
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jalsol/everett/internal/testprotocol"
 )
 
 func writeProgramModule(t *testing.T, root string) {
@@ -27,7 +30,71 @@ func writeProgramModule(t *testing.T, root string) {
 	}
 	write(filepath.Join(root, "gosim.json"), "{\"schema\":2,\"features\":[\"rt\"],\"simulation_os\":\"linux\"}\n")
 	write(filepath.Join(root, "product", "product.go"), "package product\n\nfunc Value() int { return 1 }\n")
-	write(filepath.Join(root, "product", "product_test.go"), "package product\n\nimport (\n\t\"testing\"\n\t\"github.com/jalsol/everett/scenario\"\n)\n\nfunc TestProduct(t *testing.T) {\n\t_ = scenario.Property{}\n\tif Value() != 1 { t.Fatal(\"unexpected value\") }\n}\n")
+	write(filepath.Join(root, "product", "product_test.go"), `package product
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"testing"
+	"time"
+
+	"github.com/jalsol/everett/scenario"
+)
+
+func workload() scenario.Workload {
+	return scenario.Workload{
+		Properties: []scenario.Property{{ID: "value", Kind: scenario.Always}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			if Value() != 1 {
+				return fmt.Errorf("unexpected value %d", Value())
+			}
+			ctx.SetupComplete()
+			ctx.Event("started", map[string]string{"product": "1"})
+			ctx.Int(1, 10)
+			ctx.Choice([]string{"left", "right"})
+			ctx.Bytes(4)
+			ctx.Coverage("value-read")
+			ctx.GuidanceNumber("seed-random", float64(rand.IntN(1000000)), scenario.Higher)
+			ctx.Always("value", true)
+			return nil
+		},
+	}
+}
+
+func TestProduct(t *testing.T) {
+	scenario.RunWorkload(t, workload())
+}
+
+func TestTimeout(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "timeout", Kind: scenario.Always}},
+		Run: func(ctx context.Context, _ *scenario.WorkloadContext) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
+			return nil
+		},
+	})
+}
+
+func TestNoFrame(t *testing.T) {
+	t.Log("does not call RunWorkload")
+}
+
+func TestViolation(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Properties: []scenario.Property{{ID: "violated", Kind: scenario.Always}},
+		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
+			ctx.Always("violated", false, "intentional violation")
+			return nil
+		},
+	})
+}
+`)
+
 }
 
 func repoRoot(t *testing.T) string {
@@ -104,5 +171,81 @@ func TestProgramWorkerSetupErrors(t *testing.T) {
 	}
 	if _, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"}); err == nil || !strings.Contains(err.Error(), "tool github.com/neria-cloud/gosim/cmd/gosim") {
 		t.Fatalf("missing tool error: %v", err)
+	}
+}
+
+func TestRunProgramWorker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs GoSim workers")
+	}
+	root := t.TempDir()
+	writeProgramModule(t, root)
+	t.Chdir(root)
+	t.Setenv("GOWORK", "off")
+	worker, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(testName string, seed int64) (ProgramResult, error) {
+		targetWorker := worker
+		if testName != worker.Target.Name {
+			targetWorker, err = prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: testName})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		request := testprotocol.WorkloadRequest{
+			Version: testprotocol.WorkloadVersion, Test: testName, Seed: seed,
+			InputSeed: 7, Mode: testprotocol.ModeSearch,
+		}
+		return targetWorker.run(t.Context(), request)
+	}
+	first, err := run("TestProduct", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Identity.Seed != 1 || first.Identity.BuildDigest == "" ||
+		first.Identity.Toolchain == "" || len(first.Identity.Features) == 0 ||
+		first.Identity.ReplayRevision == "" || first.Program.Checksum == "" {
+		t.Fatalf("program identity: %+v", first.Identity)
+	}
+	if len(first.Program.Decisions) != 3 || len(first.Program.Evaluations) != 1 ||
+		len(first.Program.Events) != 2 || len(first.Program.Coverage) != 1 ||
+		len(first.Program.Guidance) != 1 || len(first.Program.Properties) != 1 {
+		t.Fatalf("program evidence: %+v", first.Program)
+	}
+	second, err := run("TestProduct", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(first.Program, second.Program) || !reflect.DeepEqual(first.Identity, second.Identity) {
+		t.Fatalf("same seed changed evidence:\n%+v\n%+v", first.Program, second.Program)
+	}
+	seen := make(map[float64]bool)
+	for seed := int64(1); seed <= 5; seed++ {
+		result, err := run("TestProduct", seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Program.Guidance) == 1 {
+			seen[result.Program.Guidance[0].Number] = true
+		}
+	}
+	if len(seen) < 2 {
+		t.Fatalf("different simulation seeds did not vary application randomness: %v", seen)
+	}
+	violated, err := run("TestViolation", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(violated.Program.Evaluations) != 1 || violated.Program.Evaluations[0].Condition ||
+		violated.Program.Checksum == "" {
+		t.Fatalf("violation evidence: %+v", violated.Program)
+	}
+	if _, err := run("TestTimeout", 1); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("timeout should be incomplete: %v", err)
+	}
+	if _, err := run("TestNoFrame", 1); err == nil || !strings.Contains(err.Error(), "missing workload response frame") {
+		t.Fatalf("missing frame should be incomplete: %v", err)
 	}
 }

@@ -120,6 +120,9 @@ func TestMarkedWorkloadResponseFrames(t *testing.T) {
 	if _, err := MarkedWorkloadResponse(append(marked, '\n')); err != nil {
 		t.Fatal(err)
 	}
+	if got, err := MarkedWorkloadResponse([]byte(`{"msg":"` + string(marked) + `"}`)); err != nil || len(got.Evaluations) != 1 {
+		t.Fatalf("JSON log frame: %+v, %v", got, err)
+	}
 	if _, err := MarkedWorkloadResponse(append(append(append([]byte{}, marked...), '\n'), marked...)); err == nil {
 		t.Fatal("multiple frames were accepted")
 	}

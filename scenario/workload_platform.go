@@ -55,6 +55,11 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		response.Invalid = "workload property catalog does not match the requested catalog"
 	}
 	if response.Invalid == "" {
+		if err := setWorkloadTimeout(); err != nil {
+			response.Invalid = "set workload virtual timeout: " + err.Error()
+		}
+	}
+	if response.Invalid == "" {
 		workloadContext := &WorkloadContext{run: run}
 		runErr := workload.Run(ctx, workloadContext)
 		if err := run.invalidErr(); err != nil {

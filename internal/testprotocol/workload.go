@@ -237,7 +237,14 @@ func MarkedWorkloadResponse(output []byte) (WorkloadResponse, error) {
 	for _, line := range bytes.Split(output, []byte{'\n'}) {
 		line = bytes.TrimSpace(line)
 		if !bytes.HasPrefix(line, []byte(WorkloadResponseMarker)) {
-			continue
+			var entry struct {
+				Message string `json:"msg"`
+			}
+			if json.Unmarshal(line, &entry) != nil ||
+				!strings.HasPrefix(entry.Message, WorkloadResponseMarker) {
+				continue
+			}
+			line = []byte(strings.TrimSpace(entry.Message))
 		}
 		if found != nil {
 			return WorkloadResponse{}, fmt.Errorf("multiple workload response frames")
