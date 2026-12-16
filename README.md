@@ -6,6 +6,8 @@ Everett is a proposed Go testing tool for exploring how overlapping operations a
 
 **Status** — The Linux amd64 prototype includes replay, the overlap SDK, and bounded discovery. [Replay results and limitations](docs/replay-experiment.md)
 
+[User manual](docs/user-manual.md)
+
 ## First demonstration
 
 A collector prepares a batch containing record A. Another goroutine commits B while the batch is in flight. The peer acknowledges A. Does the collector still have B?
