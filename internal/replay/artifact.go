@@ -34,6 +34,7 @@ type Decision struct {
 type Scenario struct {
 	Version   int            `json:"version"`
 	Fixture   Fixture        `json:"fixture"`
+	Frontier  bool           `json:"frontier,omitempty"`
 	Overlap   *OverlapConfig `json:"overlap,omitempty"`
 	Decisions []Decision     `json:"decisions"`
 }
@@ -80,6 +81,8 @@ type Evidence struct {
 	Records  []Record  `json:"records"`
 	Verdicts []Verdict `json:"verdicts"`
 	Checksum string    `json:"checksum"`
+	Frontier bool      `json:"frontier,omitempty"`
+	Invalid  string    `json:"invalid,omitempty"`
 }
 
 type Artifact struct {
@@ -121,6 +124,9 @@ func (s Scenario) validate() error {
 	}
 	if s.Overlap != nil {
 		return s.validateOverlap()
+	}
+	if s.Frontier {
+		return fmt.Errorf("frontier discovery requires the overlap fixture")
 	}
 	isRecord := func(record string) bool {
 		return len(record) == 1 && record[0] >= 'A' && record[0] <= 'Z'

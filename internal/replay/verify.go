@@ -24,6 +24,9 @@ func verifyExact(reference, actual Artifact) error {
 	if !compatibleInput(reference, actual) || !reflect.DeepEqual(reference.Identity, actual.Identity) {
 		return fmt.Errorf("%w: identity or decisions changed", errIncompatible)
 	}
+	if reference.Expected.Frontier || actual.Expected.Frontier || reference.Expected.Invalid != "" || actual.Expected.Invalid != "" {
+		return fmt.Errorf("%w: unfinished history", errMissingEvidence)
+	}
 	if reference.Expected.Checksum == "" || actual.Expected.Checksum == "" {
 		return fmt.Errorf("%w: execution checksum", errMissingEvidence)
 	}

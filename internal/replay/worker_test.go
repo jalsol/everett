@@ -51,21 +51,19 @@ func TestCollectorWorker(t *testing.T) {
 		emit(frame{Record: &Record{Observation: &Observation{Kind: kind, Records: records}}})
 	}
 
-	var verdicts []Verdict
+	var result terminal
 	if scenario.Overlap != nil {
-		verdicts = runOverlap(t, scenario, emit)
+		result = runOverlap(t, scenario, emit)
 	} else {
-		verdicts = runOriginalCollector(t, scenario, emit, record)
+		result.Verdicts = runOriginalCollector(t, scenario, emit, record)
 	}
 	info := rt.Info()
-	emit(frame{Terminal: &terminal{
-		Identity: Identity{
-			TestID: workerTestID, BuildDigest: info.BuildDigest, ReplayRevision: info.ReplayRevision,
-			Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
-			Features: info.Features, FixtureDigest: scenario.fixtureDigest(), Seed: info.Seed,
-		},
-		Verdicts: verdicts,
-	}})
+	result.Identity = Identity{
+		TestID: workerTestID, BuildDigest: info.BuildDigest, ReplayRevision: info.ReplayRevision,
+		Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
+		Features: info.Features, FixtureDigest: scenario.fixtureDigest(), Seed: info.Seed,
+	}
+	emit(frame{Terminal: &result})
 }
 
 func runOriginalCollector(t *testing.T, scenario Scenario, emit func(frame), record func(string, []string)) []Verdict {

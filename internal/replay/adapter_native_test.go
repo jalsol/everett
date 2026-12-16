@@ -79,7 +79,9 @@ func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, er
 		config := *scenario.Overlap
 		scenario.Overlap = &config
 	}
+	scenario.Frontier = final.Frontier || final.Invalid != ""
 	return Artifact{Identity: identity, Scenario: scenario, Expected: Evidence{
+		Frontier: final.Frontier, Invalid: final.Invalid,
 		Records: records, Verdicts: final.Verdicts, Checksum: hex.EncodeToString(result.Checksum),
 	}}, nil
 }
@@ -126,7 +128,7 @@ func decodeFrames(logs []byte) (terminal, []Record, error) {
 		switch {
 		case current.Terminal != nil && current.Record == nil:
 			last = current.Terminal
-			if len(last.Verdicts) == 0 {
+			if len(last.Verdicts) == 0 && !last.Frontier && last.Invalid == "" {
 				return terminal{}, nil, fmt.Errorf("missing terminal verdicts")
 			}
 		case current.Record != nil && current.Terminal == nil:

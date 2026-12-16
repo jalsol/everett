@@ -3,6 +3,7 @@
 package replay
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/jalsol/everett/scenario"
 )
 
-func runOverlap(t *testing.T, input Scenario, emit func(frame)) []Verdict {
+func runOverlap(t *testing.T, input Scenario, emit func(frame)) terminal {
 	t.Helper()
 	f, err := overlap.New(input.Overlap.Faulty, input.Overlap.Holds)
 	if err != nil {
@@ -56,9 +57,15 @@ func runOverlap(t *testing.T, input Scenario, emit func(frame)) []Verdict {
 	}
 
 	enabled := []string{collectB, finishSync}
-	for i, choice := range input.Decisions {
+	boundary := func(id int) {
 		record("queue")
-		emit(frame{Record: &Record{Boundary: &Boundary{ID: i + 1, Choices: slices.Clone(enabled)}}})
+		emit(frame{Record: &Record{Boundary: &Boundary{ID: id, Choices: slices.Clone(enabled)}}})
+	}
+	for i, choice := range input.Decisions {
+		boundary(i + 1)
+		if !slices.Contains(enabled, choice.Action) {
+			return terminal{Invalid: fmt.Sprintf("decision %d: action %q unavailable", i+1, choice.Action)}
+		}
 		emit(frame{Record: &Record{Chosen: &choice}})
 		switch choice.Action {
 		case collectB:
@@ -73,9 +80,13 @@ func runOverlap(t *testing.T, input Scenario, emit func(frame)) []Verdict {
 		}
 		enabled = slices.DeleteFunc(enabled, func(action string) bool { return action == choice.Action })
 	}
+	if len(enabled) > 0 {
+		boundary(len(input.Decisions) + 1)
+		return terminal{Frontier: true}
+	}
 	state := record("final")
 	check := scenario.HistoricalCheck{Name: overlap.Guarantee, Trigger: overlap.Completed, Commit: overlap.Committed,
 		Acknowledgment: overlap.Acknowledged, Records: scenario.View{Component: "queue", Name: "records"}}
 	v := check.Evaluate(state)
-	return []Verdict{{Name: v.Property, Exercised: v.TriggerSequence != 0, Passed: v.Status == scenario.Satisfied, Property: &v}}
+	return terminal{Verdicts: []Verdict{{Name: v.Property, Exercised: v.TriggerSequence != 0, Passed: v.Status == scenario.Satisfied, Property: &v}}}
 }

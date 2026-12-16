@@ -13,7 +13,9 @@ const (
 
 type terminal struct {
 	Identity Identity  `json:"identity"`
-	Verdicts []Verdict `json:"verdicts"`
+	Verdicts []Verdict `json:"verdicts,omitempty"`
+	Frontier bool      `json:"frontier,omitempty"`
+	Invalid  string    `json:"invalid,omitempty"`
 }
 
 type frame struct {
