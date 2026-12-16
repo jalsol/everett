@@ -2,17 +2,44 @@
 
 *One program. Many possible worlds.*
 
-Everett is a proposed Go testing tool for exploring how overlapping operations affect application correctness. The first target is an offline collector that can run on a laptop with synthetic data.
+Everett is a Go testing tool for fuzzing an ordinary program's inputs and
+deterministic simulated environment. It checks declared properties, saves
+reproducible failures, and replays them exactly or against a fixed build. An
+explicit action-order scenario facility remains available for workloads that
+want Everett to choose the order of named actions.
 
-**Status** — The Linux amd64 prototype includes replay, the overlap SDK, and bounded discovery. [Replay results and limitations](docs/replay-experiment.md)
+**Status** — The Linux amd64 prototype includes replay, the overlap SDK,
+bounded scenario discovery, and normal-program fuzzing. [Replay results and limitations](docs/replay-experiment.md)
 
-[User manual](docs/user-manual.md)
+[User manual](docs/user-manual.md) ·
+[Checkout example](https://github.com/jalsol/everett-checkout-example)
 
-## First demonstration
+## Fuzz a normal program
 
-A collector prepares a batch containing record A. Another goroutine commits B while the batch is in flight. The peer acknowledges A. Does the collector still have B?
+Write a normal top-level Go test that calls `scenario.RunWorkload`. The workload
+keeps its own control flow and concurrency, declares its property catalog, and
+requests fuzzed values where it uses them. Everett supplies the input tape and
+simulation seed, runs a fresh GoSim worker for each candidate, and retains any
+confirmed violation with a replay command.
 
-Everett should discover both completion orders from the available actions, show when B disappears, and save a short history that verifies the fix on the next build. Developers declare the guarantee. An observed state graph guides the next run. A familiar state alone cannot establish correctness.
+The checkout example fuzzes a cart request sequence and an application-owned
+asynchronous checkout with Everett's `everett fuzz` command. It includes the
+GoSim tool dependency and `gosim.json` setup.
+
+```sh
+cd everett-checkout-example/harness
+../.gosim/bin/everett fuzz --test TestCartRequests --seeds 1-3 --runs 10 --wall 60s --format text
+```
+
+The workload owns its operation order; Everett does not synthesize or reorder
+application calls. Keep findings under `.gosim/` or outside the workload module
+so generated files do not change GoSim's build identity. [Program fuzzing setup](docs/user-manual.md#fuzz-an-ordinary-go-program)
+
+## Explicit action-order scenario demonstration
+
+As a scenario facility, a collector prepares a batch containing record A. Another goroutine commits B while the batch is in flight. The peer acknowledges A. Does the collector still have B?
+
+Everett can discover both completion orders from the available actions, show when B disappears, and save a short history that verifies the fix on the next build. Developers declare the guarantee. An observed state graph guides the next run. A familiar state alone cannot establish correctness.
 
 ## Implementation order
 
@@ -23,9 +50,9 @@ Everett should discover both completion orders from the available actions, show 
 | 3. [Explore scenario branches](openspec/changes/archive/2026-12-16-explore-scenario-branches/proposal.md) | Can Everett discover the failure without a supplied failing script and retain it as a CI regression? | [Design](openspec/changes/archive/2026-12-16-explore-scenario-branches/design.md) · [Search](openspec/specs/scenario-exploration/spec.md) · [Regression](openspec/specs/regression-workflow/spec.md) · [Tasks](openspec/changes/archive/2026-12-16-explore-scenario-branches/tasks.md) |
 | 4. [Fuzz normal programs](openspec/changes/fuzz-normal-programs/proposal.md) | Can an ordinary Go program be explored by fuzzing its inputs and environment without Everett choosing its operation order? | [Design](openspec/changes/fuzz-normal-programs/design.md) · [Tasks](openspec/changes/fuzz-normal-programs/tasks.md) |
 
-The first three changes have shipped in this prototype. The exploration benchmark compares guided selection with the uniform baseline under equal budgets. The fourth change is planned and not yet implemented.
+All four changes have shipped in this prototype. The exploration benchmark compares guided selection with the uniform baseline under equal budgets. The fourth change adds normal-program fuzzing as the primary project path and keeps the action-order SDK as an explicit scenario facility.
 
-Its specs will be implemented in this order:
+Its specs cover:
 
 1. [program-simulation](openspec/changes/fuzz-normal-programs/specs/program-simulation/spec.md) — run ordinary Go tests as simulated workloads.
 2. [workload-fuzzing](openspec/changes/fuzz-normal-programs/specs/workload-fuzzing/spec.md) — represent inputs as fuzzer decisions, record guidance and search within bounded campaigns.
@@ -56,13 +83,15 @@ worker after two wall-clock seconds per run. GoSim's close can wait up to five
 more seconds before killing the process. A timed-out or invalid run is
 incomplete, and the next run starts a fresh worker.
 
-## Explore the collector
+## Explore the collector scenario
 
-Use Everett's `explore`, `inspect`, and `replay` commands to find and reproduce
-the collector failure. [Collector quickstart](examples/collector/README.md)
+This is the explicit action-order scenario facility. Use Everett's `explore`,
+`inspect`, and `replay` commands to find and reproduce the collector failure.
+[Collector quickstart](examples/collector/README.md)
 
-Register a plan in a normal Go test and use `everett explore --test TestName`
-to try the action orders in your own project. [Project setup](docs/user-manual.md#explore-your-own-go-project)
+Register a plan in a normal Go test with `scenario.RunTest` and use
+`everett explore --test TestName` to try the action orders in your own project.
+[Action-order setup](docs/user-manual.md#explore-an-action-order-scenario)
 
 ## Review the specs and archived plans
 

@@ -1,5 +1,10 @@
 # Scenario exploration
 
+This document describes Everett's explicit action-order scenario facility,
+invoked with `everett explore`. The primary project path for ordinary Go
+programs is normal-program fuzzing with `scenario.RunWorkload` and
+`everett fuzz`; see [Program fuzzing setup](user-manual.md#fuzz-an-ordinary-go-program).
+
 A campaign starts by running the fixture to its first decision boundary.
 Each subsequent run follows a recorded prefix and tries a legal next action.
 The controller checks the child's prefix before keeping its observed behavior.
@@ -64,8 +69,13 @@ GOTOOLCHAIN=go1.26.12 GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/r
 
 ## Explore locally
 
-Build Everett and use `explore`, `inspect`, and `replay` to discover and
-reproduce the collector failure. [Collector quickstart](../examples/collector/README.md)
+For an ordinary Go program, use `everett fuzz` from the workload module.
+[Program fuzzing setup](user-manual.md#fuzz-an-ordinary-go-program) ·
+[Checkout example](https://github.com/jalsol/everett-checkout-example)
+
+For the explicit action-order scenario facility, build Everett and use
+`explore`, `inspect`, and `replay` to discover and reproduce the collector
+failure. [Collector quickstart](../examples/collector/README.md)
 
 ## CI invocation
 
