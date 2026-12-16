@@ -13,7 +13,7 @@
 - [x] 2.1 Add immutable event capture, revisioned component snapshots and coordinated reads. Verify mixed revisions and missing evidence return inconclusive results.
 - [x] 2.2 Implement safety, reachability and historical checks with trigger evidence. Test a queue limit, a missing recovery milestone and durable record loss across restart.
 - [x] 2.3 Implement bounded eventual checks with documented eligibility and boundary order. Test completion at the deadline, loss of eligibility, expiry and an interrupted campaign.
-- [ ] 2.4 Document the minimal SDK declarations and run an example showing a satisfied check, a violation and an unexercised trigger.
+- [x] 2.4 Document the minimal SDK declarations and run an example showing a satisfied check, a violation and an unexercised trigger.
 
 ## 3. Demonstrate the collector overlap
 

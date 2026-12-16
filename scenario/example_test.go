@@ -53,3 +53,45 @@ func ExampleRunner() {
 	// true context canceled
 	// 2
 }
+
+func ExampleSafetyCheck() {
+	ctx := context.Background()
+	r := scenario.New("collector")
+	defer r.Teardown(ctx)
+
+	queue := scenario.View{Component: "queue", Name: "depth"}
+	check := scenario.SafetyCheck{
+		Name: "queue-budget", Trigger: "collected",
+		Evidence: scenario.EvidenceRequirement{Views: []scenario.View{queue}},
+		Check: func(evidence []scenario.Snapshot) (bool, string) {
+			const limit = 2
+			depth := evidence[0].Values["depth"]
+			return depth <= limit, fmt.Sprintf("depth %d of %d", depth, limit)
+		},
+	}
+	read := func(depth int64) scenario.SnapshotReader {
+		return func() (scenario.Snapshot, error) {
+			return scenario.Snapshot{Component: queue.Component, View: queue.Name,
+				Revision: uint64(depth), Values: map[string]int64{"depth": depth}}, nil
+		}
+	}
+	fmt.Println(check.Evaluate(r.Observe(read(1))).Status)
+	if err := r.Register("collect", scenario.Action{Run: func(_ context.Context, op *scenario.Operation, _ string) error {
+		return op.Emit("collected")
+	}}); err != nil {
+		panic(err)
+	}
+	op, err := r.Start("collect", "A")
+	if err != nil {
+		panic(err)
+	}
+	if result, err := r.Join(ctx, op); err != nil || result.Err != nil {
+		panic(fmt.Sprintf("collect: %+v, %v", result, err))
+	}
+	fmt.Println(check.Evaluate(r.Observe(read(1))).Status)
+	fmt.Println(check.Evaluate(r.Observe(read(3))).Status)
+	// Output:
+	// unexercised
+	// satisfied
+	// violation
+}

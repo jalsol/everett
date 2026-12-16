@@ -29,3 +29,23 @@ instant in journal order, then expire any window still open. A completion at
 the deadline satisfies a still-eligible window. If eligibility ends first,
 the window closes as ineligible. A later eligible trigger opens a fresh
 window. An observation ending before a pending deadline is inconclusive.
+
+### Declare evidence and guarantees
+
+Register each action with a name and a Go function. Add an availability
+predicate when the operation needs a prerequisite. Use passive milestones
+for progress and checkpoint holds for controlled overlap.
+
+Declare a property by name, its trigger, the required component views, and
+its expected outcome. A component view has a revision and copied values or
+record IDs. Use a coordinated reader for views taken across components.
+Historical checks use durable commit and exact peer-acknowledgment events to
+interpret the observed record set. A required recovery milestone is evaluated
+across the campaign.
+
+This example uses a queue snapshot and prints all three conditional outcomes.
+[Runnable property example](../scenario/example_test.go)
+
+```sh
+GOTOOLCHAIN=go1.26.12 go test ./scenario -run '^ExampleSafetyCheck$' -v
+```
