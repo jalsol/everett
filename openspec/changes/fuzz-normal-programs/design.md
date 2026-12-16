@@ -1,74 +1,40 @@
-# Design
+# How a test becomes a replayable case
 
 ## Context
 
-Everett previously had two execution paths: a bundled collector in a GoSim worker and an action-order explorer that chose registered actions. Both used `scenario.RunTest` and a scenario replay protocol. This change replaces those paths with one workflow: an ordinary Go test built and executed as a GoSim worker, driven by a workload SDK, with recorded inputs and environment settings. The action-order SDK, collector demonstration, discovery command and scenario replay artifacts are removed. The product package stays an ordinary dependency; the workload/harness may depend on the SDK and, when it declares simulated nodes or faults, on GoSim.
+A workload is a Go test that requests inputs and checks named expectations.
+A campaign repeats that workload within a time and run budget.
 
 ## Goals / Non-Goals
 
-**Goals**
-
-- Make an ordinary top-level Go test under GoSim the unit that is repeated, with the program owning its control flow and concurrency.
-- Make input and environment choices separately recorded, mutable and replayable.
-- Reuse the finding, confirmation, report, exit-code and exact/regression replay contracts for the new program workflow.
-- Keep the local `go test` fallback usable with no Everett runner.
-- Remove the action-order scenario SDK, collector demonstration and old scenario replay path.
-
-**Non-Goals**
-
-- Snapshot-and-branch execution. This change uses one deterministic execution per worker run and changes inputs/environment between runs.
-- Clock skips, thread-pausing and CPU-modulation faults. They need runtime capabilities GoSim does not currently expose. The profile validates and rejects classes that the selected simulator cannot provide.
-- Automatic compiler-level code coverage. GoSim does not currently carry Go's coverage instrumentation through translation, so this slice uses declared coverage points, guidance signals, input-decision coverage and fault encounters. Compiler coverage can become another coverage source later.
+Make failures reproducible while leaving application logic in the test.
+The search samples possible executions and cannot prove correctness.
 
 ## Decisions
 
-### Run an ordinary Go test as a GoSim worker
-
-Build and run an external Go test package as a GoSim worker. The target module opts into GoSim with the tool dependency and `gosim.json`; Everett resolves the package, checks/built the worker with `go tool gosim build-tests` (using `lookup-test` when it already exists), records the GoSim build/toolchain/feature identity, and starts a fresh worker for each candidate run with a fixed seed. A project without the GoSim tool dependency gets a clear setup error rather than a native run silently pretending to be simulated.
-
-The worker is selected by `everett fuzz --test TestName`. The old `explore` command, action-order SDK and collector demonstration are removed rather than kept as a second workflow.
-
-### Put the workload contract in `scenario`, with a native fallback
-
-Add a workload entry point to the public SDK. The workload declares its property catalog and then receives a context for input requests, assertions, lifecycle markers, guidance and fault-pause control. Under Everett the context is backed by the worker protocol; with no Everett environment variables it runs once with local values and maps assertions to ordinary test failures. This mirrors the Antithesis SDK's three-handler pattern: platform, local log, no-op. It keeps the same source runnable by `go test`.
-
-A request arrives in the worker through a bounded environment value, and the response is one marked JSON frame written by the workload. The request contains the recorded input decisions, simulation seed, fault profile and replay/bootstrap mode. Keeping the protocol out of temporary files means the `rt`-only GoSim configuration works; an over-limit request or response is invalid rather than truncated. The GoSim-specific fault controller sits behind a build-tagged adapter so native tests compile and run without simulator behavior.
-
-### Make inputs a decision tape, not a hidden PRNG
-
-Every input request consumes a decision from an ordered tape. A workload may request an integer, a choice from a set or a byte sequence; the request records the kind, bound/options and consumed value. Replay supplies the tape in consumption order. A fresh search candidate may generate a missing tail from the simulated application stream and returns that generated tail in its response; a campaign draws such candidates from independent input seeds. A mutation candidate supplies a complete tape. Replay runs do not generate a tail, so a shorter tape is an incomplete execution rather than a different input history.
-
-Mutation works on the recorded tape with the recorded kind: bounded integers stay in range, choices stay members of their set, byte sequences remain byte sequences, and sequence edits alter how many decisions a loop consumes. Environment seeds are independent, so a different scheduler/fault seed can be explored with unchanged inputs. This gives the fuzzer the same two axes the workload sees and prevents a locally seeded PRNG from collapsing many decisions into one platform choice.
-
-### Use GoSim controls for the first fault classes
-
-A versioned fault profile is resolved before a run against the worker identity's enabled GoSim features. The first implementation covers what GoSim exposes: link latency/loss and partitions for network faults, node stop/crash/restart for declared simulated machines, filesystem crash/read-only/sync behavior, and user Go fault hooks. Unsupported classes are rejected. The controller runs as a simulated goroutine on virtual time, derives its schedule from the simulation seed plus a profile digest, and records actual injections rather than only requested rates.
-
-Pausing stops new faults from being scheduled; active faults continue and are recorded as active during the pause. Node faults need node targets, so a workload with no simulated nodes can still use process-level network/filesystem/scheduler faults but not node lifecycle faults. This keeps the profile honest about what the selected worker can do.
-
-### Describe assertions as campaign properties with a declared catalog
-
-Assertions record evidence instead of calling `t.Fatal`. The workload declares every property identity and kind before execution; the assertion site records evaluations, hits and optionally guidance details under that identity. Because the catalog is declared, an assertion that a branch never reaches is still reportable as unevaluated. Across a campaign, Always/AlwaysOrUnreachable fail on any false evaluation, Sometimes/Reachable need at least one satisfying evaluation, and Unreachable fails if reached. A campaign cut short leaves required properties incomplete. These rules extend the existing verdict vocabulary rather than introducing a second result model.
-
-### Guide the next run with evidence the simulator can provide
-
-Record reached declared coverage points, numeric/boolean/JSON guidance values with direction, visited input decisions, injected fault classes and property outcomes. A new program campaign uses a corpus of prior runs and selects parents, mutates tapes, varies environment seeds and fault schedules under reproducible policy seeds. Guided selection favors runs that reach new points, move a guidance value in its declared direction, encounter a new fault or violate a property, while still sampling candidates. When no prior run has produced novelty evidence, the campaign samples fresh input tapes instead of mutating one bootstrap tape, and it keeps periodic fresh candidates while exploiting the corpus. The existing `--runs`, `--wall` and seed concepts stay familiar; program campaigns also report input-decision and environment coverage so an exhausted run budget is visible. A required Sometimes property prevents a campaign with no interesting execution from looking green.
-
-### Keep findings and replay in the existing envelope
-
-Define the versioned program artifact envelope, with its own run version and replay revision. It contains the test/package identity, GoSim build identity and features, seed, input tape, fault profile and resolved injections, lifecycle/coverage/guidance evidence, property catalog and verdicts, and an execution checksum. `inspect` reads program artifacts. Exact replay requires matching build, simulator configuration, seed, inputs, faults, trace and verdicts; regression replay keeps the seed, inputs and fault profile, allows a changed build and reports current properties. Old scenario artifacts and their replay path are removed.
-
-A confirmed program violation is rerun twice from its artifact before being retained, following the current finding behavior. The first slice does not promise input minimization; retaining the exact tape is more valuable than a half-reduced witness until a program-aware reducer exists.
+1. **Run the test.** Plain Go supplies local defaults. During fuzzing, the CLI
+   starts a fresh GoSim worker for each candidate. The simulation seed controls
+   goroutine scheduling, virtual time and configured faults.
+2. **Record inputs.** Save each requested value in order. Search can generate
+   missing values. Replay rejects missing, extra or incompatible requests.
+3. **Choose the next case.** Start with fresh inputs. New coverage, improved
+   guidance, new faults and violations give earlier runs priority. After that,
+   reserve every fourth candidate for fresh inputs and mutate earlier cases
+   on other runs.
+4. **Evaluate checks.** Declare checks before execution so skipped checks stay
+   visible. Combine observations across runs using each check's rules.
+5. **Confirm failures.** Repeat the case twice. Save the build identity,
+   inputs, faults, observations and checksum. Exact replay checks the original
+   execution. Regression replay checks the same case against changed code.
 
 ## Risks / Trade-offs
 
-- **External module setup is heavier.** GoSim requires a tool dependency and feature configuration in the workload module. Mitigation: validate it early with an actionable setup error; keep the product package itself dependency-free and keep native `go test` working.
-- **The worker evidence path must survive GoSim's `rt` feature.** Environment-carried requests and stdout frames avoid requiring simulated filesystem support for the protocol. Mitigation: set explicit size limits and test large/truncated frames.
-- **Fault classes are limited by GoSim.** Profile validation must reject unsupported classes rather than silently downgrade them; the report must list actual injections and any declared support gap. Clock and thread faults remain future work.
-- **Declared coverage is weaker than compiler coverage.** A modeler can omit a point that a compiler would discover. Mitigation: report reached declared points separately from compiler coverage and keep the guidance interface open for a later instrumentation source.
-- **Input tapes change length when control flow changes.** A saved tape may be consumed differently after a program change. Mitigation: replay compares consumption and marks a divergence incomplete/invalid rather than padding it with fresh values.
-- **Normal-program runs need process isolation.** A single worker process that ran two seeds could leak application globals. Mitigation: one fresh worker per candidate run, matching the existing confirmation model; the run budget accounts for the process cost.
+A worker timeout or lost response leaves evidence incomplete. Repeated
+failures can describe one bug, so compare first failure and total failures
+separately. Fault support depends on the enabled GoSim features.
 
 ## Migration Plan
 
-Introduce the SDK workload API and protocol, the `fuzz` command, program artifact handling, and the program worker path. Remove `explore`, the action-order SDK, the collector demonstration, old scenario discovery/replay code, their tests, specs and CI, then rewrite the user manual and standalone example repository around normal-program fuzzing. Validate against a temporary external module that imports the product package and uses GoSim with no extra product changes. Rollback is removal of the new command/workload path.
+Replace action registration with direct Go calls inside `scenario.RunWorkload`.
+Move input choices to the point of use. Replace explore jobs with
+[the fuzz and replay commands](../../../docs/user-manual.md).

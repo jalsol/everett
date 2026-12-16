@@ -1,89 +1,85 @@
-# Everett user manual
-
-Everett fuzzes an ordinary Go program's inputs and environment under a
-deterministic simulator, checks declared properties, and saves reproducible
-failures. A normal top-level Go test calls `scenario.RunWorkload`, and
-`everett fuzz` supplies inputs and environment choices across fresh GoSim
-workers.
-
-1. [Build Everett](#build-everett)
-2. [Fuzz an ordinary Go program](#fuzz-an-ordinary-go-program)
-3. [Environment faults](#environment-faults)
-4. [Inspect and replay a program finding](#inspect-and-replay-a-program-finding)
-5. [Program CI result contract](#program-ci-result-contract)
-6. [Run in CI](#run-in-ci)
-7. [Limits and troubleshooting](#limits-and-troubleshooting)
-
-## Build Everett
-
-Use Linux amd64 with Git, Go, and a C compiler. Everett uses Go 1.26.12 and
-GoSim v0.9.2. The first run can download the pinned toolchain and
-dependencies. Once the module cache is populated, builds and workers run with
-`GOPROXY=off`. The [semaphore examples](https://github.com/jalsol/everett-checkout-example)
-pair a short quickstart with a flagship benchmark: plain Go and GoSim alone pass
-the same workload, a simple random-input control finds failures under GoSim, and
-Everett confirms more failures from its input-and-schedule search.
-
-Run these commands from the checkout root to build the current CLI.
-
-```sh
-GOTOOLCHAIN=go1.26.12 go build -o .gosim/everett ./cmd/everett
-```
-
-For a normal program in another module, install the CLI at the same version as
-the SDK; the examples show the complete module setup.
+# Test a Go package with Everett
 
 ## Fuzz an ordinary Go program
 
-Everett can run a normal top-level Go test as a simulated workload. The test
-keeps its own control flow and concurrency; Everett chooses only its inputs and
-environment. A workload calls `scenario.RunWorkload`, declares its property
-catalog and requests input values where it uses them.
-
-Set up the workload module with GoSim. Run these commands from the module
-root; the first command records GoSim's tool dependencies so the worker build
-can find them.
+Use Linux amd64 with Go and a C compiler. Start in an empty directory.
+This example checks whether converting an integer to a byte preserves it.
 
 ```sh
-go get github.com/neria-cloud/gosim@v0.9.2
+export GOTOOLCHAIN=go1.26.12 GOWORK=off
+go mod init example.com/bytecheck
+version=v0.1.1-0.20261216201226-b3f049e89e69
+go get github.com/jalsol/everett/scenario@"$version"
 go get -tool github.com/neria-cloud/gosim/cmd/gosim@v0.9.2
-go get github.com/jalsol/everett/scenario@main
-GOTOOLCHAIN=go1.26.12 go install github.com/jalsol/everett/cmd/everett@main
-```
+GOBIN="$PWD/.gosim/bin" go install github.com/jalsol/everett/cmd/everett@"$version"
+echo '{"schema":2,"features":["rt"],"simulation_os":"linux"}' > gosim.json
+cat > byte_test.go <<'GO'
+package bytecheck
 
-Add `gosim.json` next to the module's `go.mod`:
+import (
+    "context"
+    "testing"
 
-```json
-{"schema": 2, "features": ["rt"], "simulation_os": "linux"}
-```
+    "github.com/jalsol/everett/scenario"
+)
 
-The feature list is part of the worker identity. `rt` is required; add `fs`
-and `net` only when the workload uses simulated filesystems or networks.
-
-Place the workload in a top-level test:
-
-```go
-func TestCharge(t *testing.T) {
-	scenario.RunWorkload(t, scenario.Workload{
-		Properties: []scenario.Property{{ID: "charged", Kind: scenario.Always}},
-		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
-			cart := NewCart(100)
-			cart.ApplyDiscount(ctx.Int(1, 50))
-			cart.Checkout()
-			ctx.Always("charged", cart.Charged() == cart.Total())
-			return nil
-		},
-	})
+func TestByte(t *testing.T) {
+    scenario.RunWorkload(t, scenario.Workload{
+        Properties: []scenario.Property{{ID: "round-trip", Kind: scenario.Always}},
+        Run: func(_ context.Context, w *scenario.WorkloadContext) error {
+            n := w.Int(0, 511)
+            w.Always("round-trip", int(byte(n)) == n)
+            return nil
+        },
+    })
 }
+GO
+go mod download all
+go test .
+everett=.gosim/bin/everett
+"$everett" fuzz --test TestByte --runs 10 --wall 60s --format text
 ```
 
-Plain `go test` runs the workload once with local values. Under Everett,
-`everett fuzz` builds the GoSim worker, runs one fresh simulated process per
-candidate and records the input decisions and evidence.
+Plain Go tries 0 and passes. Everett can generate values above 255, which lose
+their high bit. Expect a violation and exit 1. In an existing module, skip
+`go mod init`, merge the GoSim settings and put the test in your package.
+Only the test needs the [scenario SDK](scenario-sdk.md).
+
+## Inspect and replay a program finding
+
+Use the path printed by fuzz. In the fresh example directory you can run
 
 ```sh
-everett fuzz --test TestCharge --seeds 1-3 --runs 10 --wall 30s --format text
+casefile=$(find .gosim/findings -name finding-1.json -print -quit)
+"$everett" inspect "$casefile"
+"$everett" replay --mode exact "$casefile"
 ```
+
+Inspection reads the saved JSON. Exact replay requires the original build,
+inputs, simulation settings and evidence. Keep generated files in `.gosim/`
+or outside the module so they don't change the build identity.
+
+Try a wider conversion and check the same input against the changed build.
+
+```sh
+sed -i 's/int(byte(n))/int(uint16(n))/' byte_test.go
+"$everett" replay --mode regression "$casefile"
+```
+
+Expect exit 0. Regression replay keeps the seed, inputs, fault profile and
+declared checks. The failing check must still run.
+
+## Run in CI
+
+Use the command's exit status. Save the JSON report and `.gosim/findings/`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All required checks passed for the cases tested. |
+| 1 | Fuzz confirmed a violation, or replay found a violation. |
+| 2 | Invalid setup, missing evidence, incompatible replay or incomplete checks. |
+
+## Search options
 
 | Flag | Default | Use |
 | --- | --- | --- |
@@ -99,40 +95,27 @@ everett fuzz --test TestCharge --seeds 1-3 --runs 10 --wall 30s --format text
 | `--output` | `.gosim/findings` | Choose where retained findings are stored. |
 
 The worker module must declare GoSim's tool dependency and configuration.
-Everett reports a setup error naming the missing `go.mod` tool statement or
-`gosim.json` field before it executes the workload. The product package itself
-does not need Everett or GoSim imports; only the test harness calls the SDK.
 
-While a campaign has no novelty evidence, it samples fresh input candidates
-instead of mutating one starting tape. A run that reaches a new coverage point,
-improves guidance, encounters a new fault or violates a property becomes a
-corpus parent; later runs mutate it, with periodic fresh candidates for
-exploration.
+A campaign is one fuzz command. It cycles through simulation seeds until a
+budget runs out. Without useful feedback it generates fresh inputs. After a
+failure, new coverage, new fault or improved guidance, it also mutates earlier
+inputs. Two confirmation runs per failing candidate are extra.
 
-### Environment faults
+## Environment faults
 
-Pass `--fault-profile profile.json` to `everett fuzz` to enable deterministic
-environment faults. A profile is versioned and lists only the classes to
-enable; a class that is absent or disabled is never injected.
+Pass `--fault-profile profile.json` to fuzz. For example, enable `net` in
+`gosim.json` and use a link between two simulated peers.
 
 ```json
-{
-  "version": 1,
-  "allow_overlap": false,
-  "classes": [
-    {"class": "network-partition", "targets": ["10.0.0.1->10.0.0.2"], "rate": 0.2, "min_duration_ns": 1000000, "max_duration_ns": 5000000},
-    {"class": "node-crash", "targets": ["server"]},
-    {"class": "hook", "rate": 0.5, "targets": ["custom"]}
-  ]
-}
+{"version":1,"allow_overlap":false,"classes":[
+  {"class":"network-partition","targets":["10.0.0.1->10.0.0.2"],
+   "rate":0.2,"min_duration_ns":1000000,"max_duration_ns":5000000}
+]}
 ```
 
-`rate` is the probability of an injection at each seeded virtual-time slot;
-`min_duration_ns` and `max_duration_ns` bound timed faults. `allow_overlap`
-controls whether a timed fault may start while another is active. Network
-faults name a directed link as `from->to` IPv4 addresses. Node and filesystem
-faults name a workload machine declared in `Workload.Nodes`; declare a stable
-IPv4 address on the node when network peers need to address it.
+Here each scheduled opportunity has a 20% chance of disconnecting the link
+for 1–5 ms. The simulation seed and profile determine timing. Node and
+filesystem targets must appear in `Workload.Nodes`.
 
 | Class | Effect | Required GoSim feature |
 | --- | --- | --- |
@@ -147,111 +130,14 @@ IPv4 address on the node when network peers need to address it.
 | `filesystem-sync` | Introduces sync failure probabilities (`fail_probability`, `repair_probability`). | `fs` |
 | `hook` | Invokes user hooks registered with `AddFaultHook`. | `rt` |
 
-Fault timing and selection derive from the simulation seed and profile digest.
-The report records the resolved profile and each injection's class, target and
-virtual interval. Identical seed, profile and program produce the same fault
-history. The profile is validated against the worker's `gosim.json` features
-before execution; an unknown class or a class that needs a disabled `net` or
-`fs` feature is rejected and named in the error. Node and filesystem faults
-also require a declared machine target.
+## Troubleshooting
 
-A workload can pause and resume injection around a consistency check:
+- **Build fails** — Check the GoSim tool entry, compiler and `gosim.json`.
+  Run `go mod download all` online before using `GOPROXY=off`.
+- **Incomplete run** — Check the report for unevaluated properties, worker
+  errors or a time limit. Increase `--wall` for a slow campaign.
+- **Invalid artifact** — Use the finding JSON, up to 512 KiB. Its companion
+  evidence file contains the confirmation runs.
 
-```go
-ctx.PauseFaults()
-checkConsistency()
-ctx.ResumeFaults()
-```
-
-Pausing stops new injections; already active faults keep running and are
-reported as active in the pause evidence. A hook that returns an error or
-panics makes the run incomplete rather than turning the hook failure into a
-property violation.
-
-### Inspect and replay a program finding
-
-A confirmed program violation is retained under the campaign output directory
-with a JSON artifact and a separate evidence report. The evidence report keeps
-the discovery run, both confirmation reruns and any diagnostic detail.
-
-```sh
-artifact='/path/from/the/fuzz/report'
-.gosim/everett inspect "$artifact"
-.gosim/everett replay --mode exact "$artifact"
-.gosim/everett replay --mode regression "$artifact"
-```
-
-`inspect` reads the artifact without starting the workload. `artifact.program`
-contains the test, simulation seed, input decisions, resolved fault profile and
-injections, property catalog and verdicts, lifecycle events, coverage points,
-guidance, pause evidence and execution checksum. `artifact.identity` contains
-the test, build digest, toolchain, target, enabled simulator features, fixture
-digest, seed and trace revision.
-
-| Mode | What must match | What it does |
-| --- | --- | --- |
-| `exact` | Build identity, simulator features, test, seed, input decisions, fault profile and injections, ordered evidence, verdicts and checksum. | Reproduces the recorded violation. A changed build or divergent run exits 2. |
-| `regression` | Test, seed, input decisions, property catalog and fault profile. | Allows a changed build and assesses the current properties. The previously violated property must still be exercised. |
-
-A timeout, missing final response frame, truncated artifact or mismatched run
-is an incomplete result and never certifies success. Keep generated findings
-under `.gosim/` or outside the workload module: GoSim's build identity hashes
-local module contents, while `.gosim/` is excluded.
-
-### Program CI result contract
-
-Run `everett fuzz` from the workload module in CI and use its process exit code.
-Use `--format json` for the versioned summary and check `findings[].replay` for
-the local replay command.
-
-| Exit | Meaning |
-| ---: | --- |
-| 0 | Every required declared property was satisfied; additional coverage did not fail the run. |
-| 1 | A property violation was confirmed by two exact reruns and its artifact was retained. |
-| 2 | The invocation was invalid, a required property was unexercised, or a run was truncated or incomplete. |
-
-An unexercised required property is reported by name in `error` and in the
-property verdicts, including a `Sometimes` or `Reachable` property that never
-held. A campaign that stops at its run or wall budget still reports remaining
-work in `program.remaining` and marks itself non-exhaustive, while satisfying
-all required properties still exits 0.
-
-## Run in CI
-
-Run the repository tests from the checkout root.
-
-```sh
-export GOTOOLCHAIN=go1.26.12
-go mod download all
-go test ./...
-```
-
-For a workload module, run `everett fuzz` from that module and use the exit
-code contract above. Keep generated findings under `.gosim/` or outside the
-module so they do not change GoSim's build identity. Use `--format json` for
-machine-readable summaries and inspect `findings[].replay` for replay commands.
-
-## Limits and troubleshooting
-
-| Symptom | What to check |
-| --- | --- |
-| GoSim worker build fails | Check the setup error. The workload module needs the GoSim tool dependency, `gosim.json`, the pinned Go toolchain, and a C compiler. For an offline build, populate the module cache first. |
-| Missing GoSim tool dependency or `gosim.json` | Run the setup commands in [Fuzz an ordinary Go program](#fuzz-an-ordinary-go-program) and add `gosim.json` next to the workload module's `go.mod`. |
-| Module lookup disabled | Run `go mod download all` with network access before setting `GOPROXY=off`. Check for a stale exported `GOPROXY` on a fresh checkout. |
-| Generated files changed the build identity | Keep findings and artifacts under `.gosim/` or outside the workload module. GoSim hashes local module files, and `.gosim/` is excluded. |
-| `wall-time-limit` or `run-limit` | Read `program.remaining` and adjust the corresponding budget. Preserve incomplete results when comparing campaign outcomes. |
-| Exact replay reports an incompatible identity | Use the original build and recorded configuration for exact replay. Use regression mode when evaluating a fix on a changed build. |
-| Property was unevaluated or incomplete | Check the declared catalog and assertion sites. Use `inspect` to see the recorded verdicts and evidence. |
-| Unsupported fault class | Enable the required `net` or `fs` feature in the workload module's `gosim.json`, or remove the class from the fault profile. |
-| Invalid artifact or input too large | Use the artifact from the fuzz report. The reader caps program artifacts at 512 KiB. |
-
-A worker run has a one-second virtual deadline and a two-second wall-clock
-deadline for its metatest exchange. Request and response payloads are bounded.
-A timed-out, truncated, or invalid run is incomplete and never certifies
-success.
-
-Everett’s evidence applies to the exercised runs and modeled runtime behavior.
-Hardware timing, physical flash durability and fleet behavior need separate
-validation.
-
-[OpenSpec behavior contracts](../openspec/specs/)
+To build from the Everett source directory, run
+`GOTOOLCHAIN=go1.26.12 go build -o .gosim/everett ./cmd/everett`.

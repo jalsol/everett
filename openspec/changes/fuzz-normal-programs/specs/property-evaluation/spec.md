@@ -1,20 +1,20 @@
-# Spec Delta
+# Property evaluation
 
 ## ADDED Requirements
 
 ### Requirement: Assertion vocabulary
-The SDK SHALL provide Always, AlwaysOrUnreachable, Sometimes, Reachable and Unreachable assertions. Each SHALL use a stable message as its property identity. An assertion SHALL record its outcome without terminating the program, and a false condition SHALL produce a violation carrying the property identity and evaluation evidence.
+Each check SHALL record its stable ID and outcome without stopping execution. A true Unreachable check SHALL report a violation.
 
 #### Scenario: Always fails without stopping the run
 - **WHEN** an Always assertion evaluates false during a run
 - **THEN** Everett records a violation for that property and the program continues its remaining work so later evidence can be collected
 
 #### Scenario: Unreachable site is reached
-- **WHEN** an Unreachable assertion is evaluated during a run
+- **WHEN** an Unreachable check reports true
 - **THEN** Everett records a violation naming the site
 
 ### Requirement: Campaign assertion semantics
-Property outcomes SHALL aggregate across all runs in a campaign. Always and AlwaysOrUnreachable SHALL fail if any evaluation is false. Sometimes and Reachable SHALL succeed only after at least one satisfying evaluation. A campaign that ends before a required condition can be decided SHALL remain incomplete rather than satisfied.
+Always and AlwaysOrUnreachable SHALL fail on any false observation. Sometimes and Reachable SHALL require at least one true observation. Undecided required checks SHALL remain incomplete.
 
 #### Scenario: Sometimes never satisfied
 - **WHEN** a campaign ends normally and a required Sometimes condition never held in any run
@@ -25,7 +25,7 @@ Property outcomes SHALL aggregate across all runs in a campaign. Always and Alwa
 - **THEN** the campaign reports a violation even though other runs satisfied it
 
 ### Requirement: Enumerable property catalog
-Every property identity SHALL be declared before execution. Everett SHALL report every declared property, including properties that were never evaluated. A required property with no evaluation SHALL remain unexercised and SHALL NOT count as satisfied. Duplicate or conflicting declarations SHALL invalidate the run.
+Workloads SHALL declare unique IDs and kinds up front. Everett SHALL reject conflicts and report every check, including skipped ones.
 
 #### Scenario: Declaration never executed
 - **WHEN** a declared property's assertion site is absent from every run in the campaign

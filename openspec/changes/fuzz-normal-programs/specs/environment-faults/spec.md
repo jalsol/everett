@@ -1,13 +1,9 @@
-# Spec Delta
-
-## Purpose
-
-Perturb a normal program's deterministic environment with reproducible faults and report exactly which faults the tested execution experienced.
+# Environment faults
 
 ## ADDED Requirements
 
 ### Requirement: Versioned fault profile
-Environment fuzzing SHALL be configured by a versioned fault profile naming enabled fault classes, their rates or bounds, and whether faults may overlap. A disabled class SHALL NOT be injected. Everett SHALL reject an unknown or unsupported class instead of silently ignoring it.
+A versioned profile SHALL set enabled classes, rates, bounds and overlap. Everett SHALL skip disabled classes and reject unknown or unsupported ones.
 
 #### Scenario: Disabled class
 - **WHEN** a run uses a profile that disables network faults
@@ -18,7 +14,7 @@ Environment fuzzing SHALL be configured by a versioned fault profile naming enab
 - **THEN** the campaign is invalid and names the unsupported class before running the workload
 
 ### Requirement: Deterministic fault schedule
-Fault selection and timing SHALL derive from the simulation seed and the fault profile. The same identity, profile and seed SHALL produce the same injected faults in the same order. Changing the seed SHALL produce another valid schedule without changing the recorded input decisions.
+The simulation seed and profile SHALL determine fault order and timing independently of workload inputs.
 
 #### Scenario: Repeated seed
 - **WHEN** the same build, profile, input decisions and seed run twice
@@ -29,7 +25,7 @@ Fault selection and timing SHALL derive from the simulation seed and the fault p
 - **THEN** the workload receives the same inputs but may experience a different schedule and fault history
 
 ### Requirement: Simulated fault classes
-Faults SHALL act through simulated boundaries: network delivery and partitions, node lifecycle including stop, crash and restart, filesystem durability and access behavior, and user-defined fault hooks. Each injected fault SHALL identify its class, target, virtual start and end or duration in the report.
+GoSim SHALL support network disruption, node stop/crash/restart, filesystem faults and hooks. Record each class, target and virtual interval.
 
 #### Scenario: Network partition
 - **WHEN** a partition fault separates two communicating simulated nodes for its declared duration
@@ -44,7 +40,7 @@ Faults SHALL act through simulated boundaries: network delivery and partitions, 
 - **THEN** the program observes the configured failure behavior and the report records the affected operation or node
 
 ### Requirement: Pausing faults around checks
-A workload SHALL be able to pause new fault injection before a critical check and resume it afterward. The run SHALL record the pause interval and any already-active fault that remained in effect while paused. Resuming SHALL restore injection from the deterministic schedule.
+Pausing SHALL block new injections and record the interval and active faults. Resuming SHALL restore the seeded schedule.
 
 #### Scenario: Check during pause
 - **WHEN** a workload pauses faults, performs a consistency check and resumes
@@ -55,7 +51,7 @@ A workload SHALL be able to pause new fault injection before a critical check an
 - **THEN** the report shows that fault as active during the pause rather than pretending the environment was clean
 
 ### Requirement: User-defined fault hooks
-A workload SHALL be able to register a Go fault hook invoked at seeded points in the simulated environment. A hook SHALL be able to use simulated dependency controls and SDK randomness, and Everett SHALL record its name, target and invocation outcome.
+Go hooks SHALL have access to simulated dependencies and SDK randomness. Record each hook's name, target and outcome.
 
 #### Scenario: Custom disruption
 - **WHEN** a registered hook disrupts an application dependency during a run

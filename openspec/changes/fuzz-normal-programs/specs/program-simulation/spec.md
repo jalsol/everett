@@ -1,13 +1,9 @@
-# Spec Delta
-
-## Purpose
-
-Run an ordinary Go program and its workload under a deterministic simulated environment, so a test can fail because of the inputs and environment it received rather than because a harness rearranged its operations.
+# Program simulation
 
 ## ADDED Requirements
 
 ### Requirement: Ordinary program execution
-Everett SHALL run a selected top-level Go test as an ordinary program inside a deterministic simulated worker. The test SHALL keep its own control flow, call the application directly and evaluate its own outcomes. Everett SHALL select the test, repeat it with seeds and collect evidence; it SHALL NOT choose, reorder or synthesize application operations for this workflow.
+Everett SHALL run the selected Go test in a simulated worker. Only the application chooses calls, branches and operation order.
 
 #### Scenario: Sequential flow
 - **WHEN** a workload calls discount and then checkout in that source order
@@ -18,7 +14,7 @@ Everett SHALL run a selected top-level Go test as an ordinary program inside a d
 - **THEN** those operations run with the program's own control flow and their interleaving comes from the simulated environment
 
 ### Requirement: Repeatable execution identity
-Each run SHALL have a recorded execution identity containing the test, build digest, toolchain, simulator configuration and simulation seed. The same identity and seed SHALL reproduce the same schedule, virtual times, application random values and simulated I/O. A different identity SHALL require regression mode rather than exact replay.
+Everett SHALL record the test, build digest, toolchain, simulator settings and seed. Matching inputs and identity SHALL reproduce scheduling, time, randomness and simulated I/O.
 
 #### Scenario: Same seed reproduces a run
 - **WHEN** the same program, build, simulator configuration and seed run twice in fresh workers
@@ -29,7 +25,7 @@ Each run SHALL have a recorded execution identity containing the test, build dig
 - **THEN** Everett rejects the replay instead of treating the new execution as the saved one
 
 ### Requirement: Run isolation and incomplete outcomes
-Everett SHALL start each run from fresh application state, apply declared wall-time and simulated-time bounds, and classify a timeout, crash of the harness or truncated evidence as an incomplete run. An incomplete run SHALL NOT be reported as a satisfied property.
+Each run SHALL start fresh and enforce wall and virtual time limits. Timeouts, harness crashes and truncated evidence SHALL count as incomplete.
 
 #### Scenario: Virtual timeout
 - **WHEN** a run exhausts its simulated deadline before the workload finishes
@@ -40,7 +36,7 @@ Everett SHALL start each run from fresh application state, apply declared wall-t
 - **THEN** Everett reports an incomplete result and does not certify the run as successful
 
 ### Requirement: Workload lifecycle markers
-The workload SHALL be able to mark setup completion and named events during a run. Everett SHALL record those markers with the run so setup, tested activity and assertions can be distinguished in reports and search evidence.
+Everett SHALL record setup completion and named events in order.
 
 #### Scenario: Setup excluded from the interesting window
 - **WHEN** a workload marks setup complete before starting its tested activity

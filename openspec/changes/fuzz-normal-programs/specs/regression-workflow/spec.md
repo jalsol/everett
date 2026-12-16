@@ -1,9 +1,9 @@
-# Spec Delta
+# Regression workflow
 
 ## ADDED Requirements
 
 ### Requirement: Program finding commands
-Everett SHALL let a developer inspect a saved program finding without executing the target and replay it in exact or regression mode. Inspection SHALL identify the simulation seed, recorded input decisions, fault profile, reached coverage points and all property outcomes, including unevaluated declared properties.
+Everett SHALL inspect saved cases offline and offer exact and regression replay.
 
 #### Scenario: Inspect without running
 - **WHEN** a developer inspects a saved program finding
@@ -14,7 +14,7 @@ Everett SHALL let a developer inspect a saved program finding without executing 
 - **THEN** the finding includes a local command that replays the recorded inputs, seed and fault profile
 
 ### Requirement: Program CI result contract
-A program campaign SHALL distinguish satisfied required properties, reproduced violations and incomplete results. A required property violation SHALL exit as a violation, an unexercised required property or truncated run SHALL exit as incomplete, and additional coverage with all required properties satisfied SHALL succeed.
+Campaigns SHALL return 0 for satisfied requirements, 1 for confirmed violations and 2 for incomplete results. Extra coverage alone SHALL preserve success.
 
 #### Scenario: Property violation
 - **WHEN** a program run violates a required property and the finding is confirmed

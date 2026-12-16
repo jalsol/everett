@@ -1,80 +1,58 @@
-# Scenario SDK
+# Write an Everett test
 
-## Program workloads
+[Run a complete example](user-manual.md#fuzz-an-ordinary-go-program) first.
+A workload is the part of a Go test Everett repeats. Your code starts the
+goroutines, calls the application and checks the results.
 
-A normal Go test enters Everett with `scenario.RunWorkload`. The workload
-declares its property catalog before execution and then receives a
-`*scenario.WorkloadContext`. Under plain `go test` the workload runs once with
-local values; under `everett fuzz` Everett supplies recorded decisions.
+## Ask for inputs
+
+Inside `Run`, use the supplied `*scenario.WorkloadContext`, called `w` here.
+
+| Call | Everett supplies | Plain Go supplies |
+| --- | --- | --- |
+| `w.Int(1, 10)` | An integer from 1 through 10 | 1 |
+| `w.Choice([]string{"read", "write"})` | One listed string | "read" |
+| `w.Bytes(64)` | Up to 64 bytes | Empty input |
+
+Everett saves the values in request order. Replay must consume the same
+requests. Changing the order, type or bounds can invalidate a saved case.
+
+## Choose a check
+
+A property is a named expectation. Declare its ID and kind once in
+`Workload.Properties`, then use that ID in `Run`.
 
 ```go
 scenario.RunWorkload(t, scenario.Workload{
-	Properties: []scenario.Property{
-		{ID: "positive", Kind: scenario.Always},
-		{ID: "saw-positive", Kind: scenario.Sometimes},
-		{ID: "empty-cart", Kind: scenario.Unreachable},
-	},
-	Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
-		value := ctx.Int(1, 10)
-		ctx.Always("positive", value > 0)
-		ctx.Sometimes("saw-positive", value > 5)
-		if value == 0 {
-			ctx.Unreachable("empty-cart", true)
-		}
-		return nil
-	},
+    Properties: []scenario.Property{{ID: "balance", Kind: scenario.Always}},
+    Run: func(_ context.Context, w *scenario.WorkloadContext) error {
+        balance := 100 - w.Int(0, 150)
+        w.Always("balance", balance >= 0, "balance after withdrawal")
+        return nil
+    },
 })
 ```
 
-`WorkloadContext` also exposes `Choice`, `Bytes`, lifecycle markers
-(`Event`, `SetupComplete`), declared coverage points (`Coverage`), guidance
-(`GuidanceNumber`, `GuidanceBool`, `GuidanceJSON`) and fault pause/resume
-(`PauseFaults`, `ResumeFaults`, `AddFaultHook`). Input requests consume one
-recorded decision in order.
+| Kind | What the campaign checks |
+| --- | --- |
+| `Always` | The condition runs and is true every time. |
+| `AlwaysOrUnreachable` | Whenever the check runs, it must be true. |
+| `Sometimes` | The condition is true at least once. |
+| `Reachable` | At least one run reports reaching the site. |
+| `Unreachable` | Reporting that the site was reached is a violation. |
 
-### Assertion vocabulary
+Checks record evidence and let the test continue. Duplicate or conflicting
+IDs invalidate the run. A missing required observation leaves the result
+incomplete. Report both true and false outcomes so Everett can tell whether
+the check ran.
 
-Every assertion names a property ID and a condition. Each ID must appear in
-the declared catalog with the same kind. Assertions record evidence and do not
-terminate the workload.
+## Help Everett explore
 
-| Kind | Satisfied when | Violation when |
-| --- | --- | --- |
-| `Always` | Every evaluation is true. | Any evaluation is false. |
-| `AlwaysOrUnreachable` | Every evaluation that runs is true. | Any evaluation is false. |
-| `Sometimes` | At least one evaluation is true. | Never satisfied; the campaign remains incomplete. |
-| `Reachable` | At least one evaluation reports the site reached (`true`). | Never reached; the campaign remains incomplete. |
-| `Unreachable` | A site is explicitly reported not reached (`false`). | An evaluation reports the site reached (`true`). |
+- Mark the end of setup with `SetupComplete` and label steps with `Event`.
+- Use `Coverage` for named states such as a full queue. Use `GuidanceNumber`,
+  `GuidanceBool` or `GuidanceJSON` to steer search. Only checks decide correctness.
+- `PauseFaults` blocks new injections. Existing faults can continue.
+  Call `ResumeFaults` after the check. Register custom hooks with `AddFaultHook`.
+  A hook error or panic makes the run incomplete.
 
-Across a campaign, Always and AlwaysOrUnreachable fail if any run evaluates
-them false. Sometimes and Reachable satisfy only after at least one satisfying
-evaluation; a campaign that ends first leaves the property unexercised. A
-reached Unreachable site fails the campaign. A budget cutoff can leave a
-required property undecided, and that property remains incomplete rather than
-satisfied.
-
-### Catalog rules
-
-Declare every property identity and kind before the run. Everett reports all
-declared properties, including those never evaluated. Duplicate declarations or
-the same ID with conflicting kinds invalidate a run or campaign before that
-property contributes a verdict. A required property with no evaluation is
-reported as unexercised, not satisfied.
-
-## Input decisions
-
-`Int`, `Choice` and `Bytes` consume one recorded decision in order. Under
-`everett fuzz` Everett may generate the missing tail from the input seed and
-records every consumed decision. Replay uses the recorded tape strictly;
-exhausting it or consuming a different request kind makes the run incomplete
-rather than silently changing the input history. A search campaign requests
-fresh bootstrap tapes from independent input seeds while it has no novelty
-evidence, and keeps using recorded tapes when it mutates a corpus parent.
-
-## Fault controls
-
-`PauseFaults` and `ResumeFaults` stop and restart new environment injections
-around a check. Active faults remain recorded during a pause. `AddFaultHook`
-registers a Go hook invoked at seeded points by a `hook` fault class; a hook
-that returns an error or panics makes the run incomplete. [Fault profile and
-class reference](user-manual.md#environment-faults)
+See [fault configuration](user-manual.md#environment-faults).

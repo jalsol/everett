@@ -1,9 +1,9 @@
-# Spec Delta
+# Scenario replay
 
 ## ADDED Requirements
 
 ### Requirement: Program run artifact
-A program finding SHALL record a versioned artifact containing the test identity, build, toolchain and simulator identity, simulation seed, ordered input decisions, fault profile, lifecycle markers, expected property verdicts and execution checksum. Replay SHALL consume those recorded inputs and environment settings without consulting the search policy.
+A versioned finding SHALL store test, build, toolchain, simulator, seed, ordered inputs, fault profile, lifecycle events, verdicts and checksum. Replay SHALL bypass search.
 
 #### Scenario: Replay after the policy changes
 - **WHEN** a saved program run is replayed with the same identity, seed and input decisions after the search policy changes
@@ -14,7 +14,7 @@ A program finding SHALL record a versioned artifact containing the test identity
 - **THEN** Everett rejects it before executing the workload and names the invalid field or limit
 
 ### Requirement: Program replay verification
-Exact replay SHALL require a matching build identity, simulator configuration, input decisions, injected faults, ordered observations, property outcomes and nonempty execution checksum. Regression replay SHALL keep the recorded inputs, seed and fault profile while allowing a changed build and assessing its current properties. Incomplete execution SHALL never certify a match.
+Exact replay SHALL match build, simulator, inputs, injected faults, ordered observations, verdicts and a nonempty checksum. Regression SHALL keep seed, inputs and fault profile while allowing code changes. Incomplete runs SHALL never pass.
 
 #### Scenario: Exact reproduction of a violation
 - **WHEN** a saved program run that violated a property is replayed exactly on the same build and configuration
