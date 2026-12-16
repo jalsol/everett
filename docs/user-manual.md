@@ -20,9 +20,9 @@ Use Linux amd64 with Git, Go, and a C compiler. Everett uses Go 1.26.12 and
 GoSim v0.9.2. The first run can download the pinned toolchain and
 dependencies. Once the module cache is populated, builds and workers run with
 `GOPROXY=off`. The [semaphore examples](https://github.com/jalsol/everett-checkout-example)
-pair a short quickstart with a flagship benchmark: plain Go and GoSim alone
-pass the same workload, while Everett confirms a finding from generated inputs
-and simulation seeds.
+pair a short quickstart with a flagship benchmark: plain Go and GoSim alone pass
+the same workload, a simple random-input control finds failures under GoSim, and
+Everett confirms more failures from its input-and-schedule search.
 
 Run these commands from the checkout root to build the current CLI.
 

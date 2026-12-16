@@ -4,43 +4,51 @@ Everett runs a Go test with different inputs and goroutine schedules. When a
 check fails, it saves the inputs and simulation seed so you can reproduce the
 failure and try a fix against the same case.
 
-## Does Everett find bugs that GoSim alone misses?
+## Does Everett's search beat GoSim alone and random inputs?
 
-Yes. The [flagship example](https://github.com/jalsol/everett-checkout-example/tree/736a7a6)
-runs an ordinary weighted semaphore workload. Everett supplies each request's
+Yes, on the [flagship example](https://github.com/jalsol/everett-checkout-example/tree/b59701d).
+It runs an ordinary weighted semaphore workload. Everett supplies each request's
 weight, hold time and deadline; the workload only declares that a request
 fitting the unheld capacity must acquire. All requests start together, so the
 simulation seed decides their queue order. Plain `go test` and GoSim alone,
-which varies the seed but not the inputs, pass. Everett searches both inputs
-and schedules, confirms a violation, and retains an exact replay.
+which varies the seed but not the inputs, pass. A simple random-input control
+under GoSim sets a stronger bar, and Everett's search finds more failures than
+that control in the same budget.
 
 The same workload and 100 candidate executions per mode, on Linux amd64 with Go
 1.26.12 and GoSim v0.9.2:
 
-| Mode | What varies | Candidate executions | Exit | Confirmed findings |
+| Mode | What varies | Executions | Exit | Failures |
 | --- | --- | ---: | ---: | ---: |
 | plain `go test` | real scheduler, local inputs | 100 | 0 | 0 |
 | GoSim alone | simulation seed, local inputs | 100 | 0 | 0 |
-| Everett | generated inputs and simulation seed | 100 | 1 | 2, first at candidate 45 |
+| GoSim + random inputs | simulation seed, random inputs | 100 | 1 | 17 failing seeds |
+| Everett | generated inputs and simulation seed | 100 | 1 | 37 confirmed findings |
 
-Everett reruns a violating candidate twice before retaining it. Those
-confirmation runs verify reproducibility and are outside the 100-candidate
-search budget shared by all three modes. The inputs that found the violation
-gave the semaphore capacity 24, a held weight of 1, and requests with weights
-9, 24 and 5. The weight-24 request did not fit the 23 free units, queued first,
-and timed out; the weight-5 request had already queued behind it. The old
-semaphore removed the canceled front waiter without waking the next one. The
-workload did not encode that sequence; the generated values and the simulation
-seed produced it. With the opposite queue order the weight-5 request would have
-acquired first.
+Everett samples fresh input tapes while no candidate has produced novelty
+evidence. A property violation is novelty evidence, so after a violation Everett
+mutates that run's tape, with every fourth run reserved for fresh exploration.
+In a 500-candidate run, split into five 100-candidate blocks, Everett confirmed
+37, 35, 35, 24 and 29 findings (160 total); the random-input control failed on
+17, 12, 18, 10 and 20 seeds in the corresponding blocks (77 total). Each Everett
+finding is rerun twice before it is retained, so those confirmation runs verify
+reproducibility and are outside the search budget.
 
-[Flagship workload source](https://github.com/jalsol/everett-checkout-example/blob/736a7a6/flagship/flagship_test.go) ·
-[Benchmark script](https://github.com/jalsol/everett-checkout-example/blob/736a7a6/benchmark.sh) ·
-[Full example README](https://github.com/jalsol/everett-checkout-example/tree/736a7a6)
+The first 100-candidate violation came from capacity 20, a held weight of 1, and
+requests with weights 9, 20 and 4. The weight-20 request did not fit the 19 free
+units, queued first, and timed out; the weight-4 request had already queued
+behind it. The old semaphore removed the canceled front waiter without waking
+the next one. The workload did not encode that sequence; the generated values
+and the simulation seed produced it. With the opposite queue order the weight-4
+request would have acquired first.
+
+[Flagship workload source](https://github.com/jalsol/everett-checkout-example/blob/b59701d/flagship/flagship_test.go) ·
+[Benchmark script](https://github.com/jalsol/everett-checkout-example/blob/b59701d/benchmark.sh) ·
+[Full example README](https://github.com/jalsol/everett-checkout-example/tree/b59701d)
 
 ## Quickstart: can a canceled semaphore waiter strand the next one?
 
-Yes. The [semaphore example](https://github.com/jalsol/everett-checkout-example/tree/736a7a6)
+Yes. The [semaphore example](https://github.com/jalsol/everett-checkout-example/tree/b59701d)
 vendors `golang.org/x/sync/semaphore` from before its 2020 cancellation fix.
 A request for 10 units is first in line, then canceled while 9 units are free.
 The old code removes it but never wakes the following request for 1 unit, so
@@ -66,10 +74,10 @@ to the same Everett revision. The first build can take a while.
 ```sh
 git clone https://github.com/jalsol/everett-checkout-example
 cd everett-checkout-example
-git checkout 736a7a6
+git checkout b59701d
 export GOWORK=off GOTOOLCHAIN=go1.26.12
 go test ./...
-GOBIN="$PWD/.gosim/bin" go install github.com/jalsol/everett/cmd/everett@v0.1.1-0.20261216183828-64438e3bf68e
+GOBIN="$PWD/.gosim/bin" go install github.com/jalsol/everett/cmd/everett@v0.1.1-0.20261216201226-b3f049e89e69
 go mod download all
 everett=.gosim/bin/everett
 "$everett" fuzz --test TestCancellation --seeds 1-3 --runs 3 --wall 60s --format text --output .gosim/findings/semaphore
@@ -80,8 +88,8 @@ under plain `go test`. The committed artifacts let you inspect and replay the
 quickstart finding without re-running the campaign:
 
 ```sh
-"$everett" inspect .gosim/findings/semaphore/everett-192955268/finding-1.json
-"$everett" replay --mode exact .gosim/findings/semaphore/everett-192955268/finding-1.json
+"$everett" inspect .gosim/findings/semaphore/everett-1372100986/finding-1.json
+"$everett" replay --mode exact .gosim/findings/semaphore/everett-1372100986/finding-1.json
 ```
 
 Exact replay exits 1. Look for `evaluations` and its `detail` field in the JSON.
@@ -94,7 +102,7 @@ artifact:
 
 ```sh
 git apply upstream-fix.patch
-"$everett" replay --mode regression .gosim/findings/semaphore/everett-192955268/finding-1.json
+"$everett" replay --mode regression .gosim/findings/semaphore/everett-1372100986/finding-1.json
 git apply -R upstream-fix.patch
 ```
 
