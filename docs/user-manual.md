@@ -8,7 +8,7 @@ This example checks whether converting an integer to a byte preserves it.
 ```sh
 export GOTOOLCHAIN=go1.26.12 GOWORK=off
 go mod init example.com/bytecheck
-version=v0.1.1-0.20261216201226-b3f049e89e69
+version=v0.2.0
 go get github.com/jalsol/everett/scenario@"$version"
 go get -tool github.com/neria-cloud/gosim/cmd/gosim@v0.9.2
 GOBIN="$PWD/.gosim/bin" go install github.com/jalsol/everett/cmd/everett@"$version"
