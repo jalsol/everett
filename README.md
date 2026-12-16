@@ -6,7 +6,7 @@ failure and try a fix against the same case.
 
 ## Can a canceled semaphore waiter strand the next one?
 
-Yes. In the [semaphore example](https://github.com/jalsol/everett-checkout-example/tree/037ec1c),
+Yes. In the [semaphore example](https://github.com/jalsol/everett-checkout-example/tree/fa31481),
 the product is vendored `golang.org/x/sync/semaphore` from before its 2020
 cancellation fix. A request for 10 units is first in line, then canceled while
 9 units are free. The old code removes it but never wakes the following request
@@ -44,8 +44,8 @@ The plain test and the fuzz campaign both exit 1. The committed artifacts let
 you inspect and replay the finding without re-running the campaign:
 
 ```sh
-"$everett" inspect .gosim/findings/everett-4095899878/finding-1.json
-"$everett" replay --mode exact .gosim/findings/everett-4095899878/finding-1.json
+"$everett" inspect .gosim/findings/everett-2410734631/finding-1.json
+"$everett" replay --mode exact .gosim/findings/everett-2410734631/finding-1.json
 ```
 
 Exact replay exits 1. Look for `evaluations` and its `detail` field in the JSON.
@@ -57,7 +57,7 @@ From the same directory, apply the upstream fix and replay the saved artifact:
 
 ```sh
 git apply upstream-fix.patch
-"$everett" replay --mode regression .gosim/findings/everett-4095899878/finding-1.json
+"$everett" replay --mode regression .gosim/findings/everett-2410734631/finding-1.json
 git apply -R upstream-fix.patch
 ```
 
