@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 )
 
 type SearchOptions struct {
@@ -13,6 +14,8 @@ type SearchOptions struct {
 	SimulationSeed int64
 	CampaignSeed   uint64
 	Runs           int
+	Depth          int
+	WallTime       time.Duration
 }
 
 type History struct {
@@ -36,20 +39,34 @@ type Campaign struct {
 	Runs       int
 	Exhaustive bool
 	Stop       string
+	Elapsed    time.Duration
 }
 
-func explore(ctx context.Context, run historyRunner, options SearchOptions) (Campaign, error) {
-	if options.Runs < 1 || options.Input.Overlap == nil {
-		return Campaign{}, fmt.Errorf("search needs an overlap fixture and a positive run budget")
+func explore(ctx context.Context, run historyRunner, options SearchOptions) (result Campaign, err error) {
+	if options.Runs < 1 || options.Depth < 0 || options.WallTime <= 0 || options.Input.Overlap == nil {
+		return Campaign{}, fmt.Errorf("search needs an overlap fixture and valid run, depth, and wall-time limits")
 	}
-	result := Campaign{Remaining: []Candidate{{ID: "root"}}}
+	started := time.Now()
+	defer func() { result.Elapsed = time.Since(started) }()
+	ctx, cancel := context.WithTimeout(ctx, options.WallTime)
+	defer cancel()
+	result = Campaign{Remaining: []Candidate{{ID: "root"}}}
 	rejected := false
-	for len(result.Remaining) != 0 && result.Runs < options.Runs {
-		if err := ctx.Err(); err != nil {
-			return result, err
+	for len(result.Remaining) != 0 {
+		switch {
+		case ctx.Err() != nil:
+			result.Stop = "wall-time-limit"
+		case result.Runs == options.Runs:
+			result.Stop = "run-limit"
 		}
-		next := result.Remaining[0]
-		result.Remaining = result.Remaining[1:]
+		index := slices.IndexFunc(result.Remaining, func(c Candidate) bool { return c.Depth <= options.Depth })
+		if result.Stop == "" && index < 0 {
+			result.Stop = "depth-limit"
+		}
+		if result.Stop != "" {
+			break
+		}
+		next := result.Remaining[index]
 		history := History{ID: next.ID}
 		input := options.Input
 		input.Frontier = true
@@ -60,6 +77,11 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (Cam
 		}
 		actual, err := run(ctx, input, options.SimulationSeed)
 		result.Runs++
+		if ctx.Err() != nil {
+			result.Stop = "wall-time-limit"
+			break
+		}
+		result.Remaining = slices.Delete(result.Remaining, index, index+1)
 		history.Artifact = actual
 		switch {
 		case err != nil:
@@ -89,8 +111,7 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (Cam
 		}
 	}
 	switch {
-	case len(result.Remaining) != 0:
-		result.Stop = "run-limit"
+	case result.Stop != "":
 	case rejected:
 		result.Stop = "rejected-histories"
 	default:

@@ -4,6 +4,7 @@ package replay
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -31,16 +32,34 @@ func (a *adapter) discard() {
 
 func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, error) {
 	t.Helper()
+	return a.runContext(t.Context(), t, scenario, seed)
+}
+
+func (a *adapter) warm(t *testing.T) {
+	t.Helper()
+	if a.worker == nil {
+		a.worker = metatesting.ForPackage(t, metatesting.Options{})
+	}
+}
+
+func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenario, seed int64) (Artifact, error) {
+	t.Helper()
+	if err := ctx.Err(); err != nil {
+		return Artifact{}, err
+	}
 	data, err := encodeScenario(scenario)
 	if err != nil {
 		return Artifact{}, err
 	}
-	if a.worker == nil {
-		a.worker = metatesting.ForPackage(t, metatesting.Options{})
+	a.warm(t)
+	if err := ctx.Err(); err != nil {
+		return Artifact{}, err
 	}
 	worker := a.worker
 	closed := make(chan struct{})
-	watchdog := time.AfterFunc(nativeLimit, func() {
+	runCtx, cancel := context.WithTimeout(ctx, nativeLimit)
+	defer cancel()
+	stop := context.AfterFunc(runCtx, func() {
 		defer close(closed)
 		_ = worker.Close()
 	})
@@ -48,10 +67,10 @@ func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, er
 		Test: workerTestID, Seed: seed,
 		ExtraEnv: []string{scenarioEnv + "=" + string(data)},
 	})
-	if !watchdog.Stop() {
+	if !stop() {
 		<-closed
 		a.worker = nil
-		return Artifact{}, fmt.Errorf("incomplete worker run: native deadline %s exceeded", nativeLimit)
+		return Artifact{}, fmt.Errorf("incomplete worker run: native deadline or cancellation: %w", runCtx.Err())
 	}
 	if err != nil {
 		a.discard()

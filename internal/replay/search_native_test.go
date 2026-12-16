@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // modelRun stands in for the worker when testing host-only search behavior.
@@ -38,7 +39,7 @@ func modelRun(_ context.Context, input Scenario, seed int64) (Artifact, error) {
 
 func searchOptions(runs int) SearchOptions {
 	return SearchOptions{Input: Scenario{Version: artifactVersion, Overlap: &OverlapConfig{Holds: true}},
-		SimulationSeed: 17, CampaignSeed: 9, Runs: runs}
+		SimulationSeed: 17, CampaignSeed: 9, Runs: runs, Depth: 2, WallTime: time.Second}
 }
 
 func TestSearchHistories(t *testing.T) {
@@ -47,6 +48,7 @@ func TestSearchHistories(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, err := explore(t.Context(), modelRun, searchOptions(5))
+	first.Elapsed, second.Elapsed = 0, 0
 	if err != nil || !reflect.DeepEqual(first, second) {
 		t.Fatalf("same work budget produced different results: %v", err)
 	}
@@ -73,5 +75,33 @@ func TestSearchRejectsFalseSibling(t *testing.T) {
 	if err != nil || report.Exhaustive || len(report.Histories) != 4 ||
 		!strings.Contains(report.Histories[1].Rejection, "record 1") {
 		t.Fatalf("false sibling accepted or discarded without evidence: %+v, %v", report, err)
+	}
+}
+
+func TestSearchLimits(t *testing.T) {
+	for _, testcase := range []struct {
+		stop                   string
+		runs, depth, remaining int
+	}{
+		{"run-limit", 2, 2, 2},
+		{"depth-limit", 10, 1, 2},
+	} {
+		options := searchOptions(testcase.runs)
+		options.Depth = testcase.depth
+		report, err := explore(t.Context(), modelRun, options)
+		if err != nil || report.Stop != testcase.stop || report.Exhaustive || len(report.Remaining) != testcase.remaining {
+			t.Fatalf("%s: %+v, %v", testcase.stop, report, err)
+		}
+	}
+	options := searchOptions(10)
+	options.WallTime = 5 * time.Millisecond
+	blocked := func(ctx context.Context, _ Scenario, _ int64) (Artifact, error) {
+		<-ctx.Done()
+		return Artifact{}, ctx.Err()
+	}
+	report, err := explore(t.Context(), blocked, options)
+	if err != nil || report.Stop != "wall-time-limit" || report.Exhaustive || len(report.Remaining) != 1 ||
+		report.Runs != 1 || report.Elapsed < options.WallTime {
+		t.Fatalf("wall-time limit: %+v, %v", report, err)
 	}
 }
