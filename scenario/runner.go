@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
 // ID identifies an operation within a machine epoch.
@@ -23,17 +24,20 @@ type Action struct {
 }
 
 type Runner struct {
-	mu       sync.Mutex
-	actions  map[string]Action
-	machine  string
-	epoch    uint64
-	next     uint64
-	holds    bool
-	sequence uint64
+	mu        sync.Mutex
+	actions   map[string]Action
+	machine   string
+	epoch     uint64
+	next      uint64
+	holds     bool
+	sequence  uint64
+	active    map[ID]*Operation
+	closed    bool
+	waitLimit time.Duration
 }
 
 func New(machine string) *Runner {
-	return &Runner{actions: make(map[string]Action), machine: machine, epoch: 1}
+	return &Runner{actions: make(map[string]Action), machine: machine, epoch: 1, active: make(map[ID]*Operation), waitLimit: time.Second}
 }
 
 func (r *Runner) Register(name string, action Action) error {
@@ -82,14 +86,21 @@ func (r *Runner) Start(name, argument string) (*Operation, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		cancel()
+		return nil, errors.New("scenario is closed")
+	}
 	r.next++
 	op := &Operation{id: ID{r.machine, r.epoch, r.next}, runner: r, ctx: ctx, cancel: cancel, done: make(chan struct{}), changed: make(chan struct{}), milestones: make(map[string][]milestone)}
+	r.active[op.id] = op
 	r.mu.Unlock()
 	go func() {
 		defer cancel()
 		err := action.Run(ctx, op, argument)
 		r.mu.Lock()
 		op.result.Err = err
+		delete(r.active, op.id)
 		close(op.done)
 		r.mu.Unlock()
 	}()
@@ -116,15 +127,28 @@ func (r *Runner) Join(ctx context.Context, op *Operation) (Result, error) {
 	if op == nil || op.runner != r {
 		return Result{}, errors.New("unknown operation")
 	}
-	select {
-	case <-op.done:
-		return op.result, nil
-	default:
-	}
-	select {
-	case <-op.done:
-		return op.result, nil
-	case <-ctx.Done():
-		return Result{}, ctx.Err()
+	ctx, cancel := r.waitContext(ctx)
+	defer cancel()
+	for {
+		r.mu.Lock()
+		select {
+		case <-op.done:
+			result := op.result
+			r.mu.Unlock()
+			return result, nil
+		default:
+		}
+		hold, blocked := op.blockingHold()
+		changed := op.changed
+		r.mu.Unlock()
+		if blocked {
+			return Result{}, fmt.Errorf("%w: join requires releasing %+v", ErrDeadlock, hold)
+		}
+		select {
+		case <-op.done:
+		case <-changed:
+		case <-ctx.Done():
+			return Result{}, waitError(ctx.Err())
+		}
 	}
 }

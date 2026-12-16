@@ -45,7 +45,7 @@ func (op *Operation) Checkpoint(name string) error {
 	}
 	select {
 	case <-release:
-		return nil
+		return op.ctx.Err()
 	case <-op.ctx.Done():
 		return op.ctx.Err()
 	}
@@ -86,6 +86,8 @@ func (r *Runner) Await(ctx context.Context, op *Operation, name string, number i
 	if op == nil || op.runner != r || number <= 0 || name == "" {
 		return Event{}, errors.New("invalid milestone occurrence")
 	}
+	ctx, cancel := r.waitContext(ctx)
+	defer cancel()
 	for {
 		r.mu.Lock()
 		entries := op.milestones[name]
@@ -94,6 +96,7 @@ func (r *Runner) Await(ctx context.Context, op *Operation, name string, number i
 			r.mu.Unlock()
 			return event, nil
 		}
+		hold, blocked := op.blockingHold()
 		changed := op.changed
 		select {
 		case <-op.done:
@@ -102,11 +105,14 @@ func (r *Runner) Await(ctx context.Context, op *Operation, name string, number i
 		default:
 		}
 		r.mu.Unlock()
+		if blocked {
+			return Event{}, fmt.Errorf("%w: await requires releasing %+v", ErrDeadlock, hold)
+		}
 		select {
 		case <-changed:
 		case <-op.done:
 		case <-ctx.Done():
-			return Event{}, ctx.Err()
+			return Event{}, waitError(ctx.Err())
 		}
 	}
 }
@@ -130,4 +136,17 @@ func (r *Runner) Release(op *Operation, occurrence Occurrence) error {
 	close(entry.release)
 	entry.release = nil
 	return nil
+}
+
+// blockingHold returns the earliest active hold. The caller holds the runner mutex.
+func (op *Operation) blockingHold() (Occurrence, bool) {
+	var first Event
+	for _, entries := range op.milestones {
+		for _, entry := range entries {
+			if entry.release != nil && (first.Sequence == 0 || entry.event.Sequence < first.Sequence) {
+				first = entry.event
+			}
+		}
+	}
+	return first.Occurrence, first.Sequence != 0
 }
