@@ -2,7 +2,7 @@
 
 ## 1. Establish the local experiment
 
-- [ ] 1.1 Create the Go module, pin the reviewed GoSim revision and a compatible Go 1.26 patch locally, then verify the selected versions and build a runtime-only test worker on Linux.
+- [x] 1.1 Create the Go module, pin the reviewed GoSim revision and a compatible Go 1.26 patch locally, then verify the selected versions and build a runtime-only test worker on Linux.
 - [ ] 1.2 Add a synthetic collector with two legal continuations and one named preservation check. Run both continuations offline and assert that they share an initial observation and reach distinct final states.
 - [ ] 1.3 Document the worker build and native test commands, then reproduce one run from a clean checkout with the pins and no global compiler changes.
 
