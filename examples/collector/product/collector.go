@@ -44,6 +44,7 @@ func (c *Collector) Sync(ctx context.Context) error {
 		return err
 	}
 
+	// Copy the batch under the lock so Collect can run during Upload.
 	c.mu.Lock()
 	batch := slices.Clone(c.queue)
 	c.mu.Unlock()

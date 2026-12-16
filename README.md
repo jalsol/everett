@@ -48,9 +48,11 @@ incomplete, and the next run starts a fresh worker.
 
 ## Explore the collector
 
-Start with the [collector overlap example](examples/collector/). It includes
-the sample code, the failing completion order, and a command to discover and
-replay the fault in GoSim.
+Use Everett's `explore`, `inspect`, and `replay` commands to find and reproduce
+the collector failure. [Collector quickstart](examples/collector/README.md)
+
+Register a plan in a normal Go test and use `everett explore --test TestName`
+to try the action orders in your own project. [Project setup](docs/user-manual.md#explore-your-own-go-project)
 
 ## Review the specs and archived plans
 

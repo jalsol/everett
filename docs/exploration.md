@@ -62,29 +62,10 @@ Build the pinned worker before rerunning the benchmark. [Worker build commands](
 GOTOOLCHAIN=go1.26.12 GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/replay -run '^TestPairedExplorationBenchmark$' -v
 ```
 
-## Local demo
+## Explore locally
 
-The collector example gathers the scenario, source, and expected results.
-Its GoSim demo builds the pinned worker and runs the collector from
-an empty history. Use Linux amd64 with a C compiler and Python 3.
-[Collector overlap example](../examples/collector/README.md)
-
-```sh
-python3 examples/collector/run.py
-```
-
-The fixture exits 1 after confirming the lost record with two exact reruns.
-The script saves every summary under `.gosim/demo/` and checks that inspecting
-and replaying the retained failure work.
-
-The commands can also run separately after the build. The exploration summary
-contains the retained artifact path and exact replay arguments.
-
-```sh
-.gosim/everett explore --policy uniform --campaign-seed 7 --simulation-seed 108
-.gosim/everett inspect /path/to/finding-1.json
-.gosim/everett replay --mode exact /path/to/finding-1.json
-```
+Build Everett and use `explore`, `inspect`, and `replay` to discover and
+reproduce the collector failure. [Collector quickstart](../examples/collector/README.md)
 
 ## CI invocation
 

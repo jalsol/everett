@@ -5,59 +5,35 @@ behavior, and saves reproducible failures. The bundled command-line workflow
 runs a synthetic collector under GoSim. The Go `scenario` package lets you
 register actions and evaluate properties in your own tests.
 
-1. [Build and run the demo](#build-and-run-the-demo)
+1. [Build Everett](#build-everett)
 2. [Explore a campaign](#explore-a-campaign)
 3. [Inspect and replay a finding](#inspect-and-replay-a-finding)
-4. [Use the Go SDK](#use-the-go-sdk)
-5. [Run in CI](#run-in-ci)
-6. [Limits and troubleshooting](#limits-and-troubleshooting)
+4. [Explore your own Go project](#explore-your-own-go-project)
+5. [Use the Go SDK](#use-the-go-sdk)
+6. [Run in CI](#run-in-ci)
+7. [Limits and troubleshooting](#limits-and-troubleshooting)
 
-## Build and run the demo
+## Build Everett
 
-Start in the standalone collector example. Its walkthrough puts the collector,
-the failing completion order, the expected result, and the runnable source
-together. The example runs the full discovery and replay demo.
-[Collector overlap example](../examples/collector/README.md)
-
-Use Linux amd64 with Git, Go, a C compiler, and Python 3. Everett uses Go
-1.26.12 and GoSim v0.9.2 with the runtime-only `rt` feature in `gosim.json`.
+Use Linux amd64 with Git, Go, and a C compiler. Everett uses Go 1.26.12 and
+GoSim v0.9.2 with the runtime-only `rt` feature in `gosim.json`.
 The first run can download the pinned toolchain and dependencies. Once the
 module cache is populated, the worker builds and runs with `GOPROXY=off`.
-
-Run the demo from the checkout root.
-
-```sh
-python3 examples/collector/run.py
-```
-
-The demo exercises the following cases and saves the JSON reports under
-`.gosim/demo/` at the checkout root.
-
-| Report | Expected exit | What happened |
-| --- | ---: | --- |
-| `explore.json` | 1 | A repeatable preservation failure was found. |
-| `inspected.json` | 0 | The saved replay artifact decoded successfully. |
-| `exact.json` | 1 | Exact replay reproduced the saved violation. |
-
-The demo script itself succeeds when it observes all three expected outcomes.
-
-### Build the CLI and worker separately
+[Collector quickstart](../examples/collector/README.md)
 
 Run these commands from the checkout root.
 
 ```sh
-export GOTOOLCHAIN=go1.26.12
-go mod download all
-export GOPROXY=off
-go tool gosim build-tests ./internal/replay
-go build -o .gosim/everett ./cmd/everett
+GOTOOLCHAIN=go1.26.12 go build -o .gosim/everett ./cmd/everett
 ```
 
-Run `explore` and `replay` from the checkout root. Everett invokes a native
-Go test driver against the prebuilt worker. Rebuild the worker after source or
-configuration changes. Keep generated reports outside the checkout or under
-`.gosim/` so they do not change GoSim’s input identity. OpenSpec is used to
-review the project specs and archives.
+Run the bundled collector's `explore` and `replay` commands from the Everett
+checkout root. Collector exploration builds the GoSim worker when it is
+missing or stale, before the campaign timer starts. Collector replay uses
+the worker for the current checkout. A prior `explore` or
+`GOTOOLCHAIN=go1.26.12 go tool gosim build-tests ./internal/replay` prepares it.
+Keep generated reports outside the checkout or under `.gosim/` so they do
+not change GoSim's input identity.
 
 ## Explore a campaign
 
@@ -69,7 +45,8 @@ the first acknowledgment, so it omits `B` when collection came first.
 The guarantee is `preserve-unacknowledged-record`.
 
 ```sh
-.gosim/everett explore
+.gosim/everett explore --scenario collector --format text
+.gosim/everett explore --scenario collector --format trace
 .gosim/everett explore --policy uniform --campaign-seed 7 --simulation-seed 108
 .gosim/everett explore --runs 1
 ```
@@ -83,6 +60,10 @@ shortest verified witness.
 
 | Flag | Default | Use |
 | --- | --- | --- |
+| `--scenario` | `collector` | Select the bundled collector scenario, which exercises the package in `examples/collector/product`. |
+| `--test` |  | Select a top-level Go test registered with `scenario.RunTest` in your own project. |
+| `--package` | `.` | Package containing the test selected by `--test`. |
+| `--format` | `json` | Use `text` for the failing order and observed outcome, or `trace` for the full recorded timeline, including decision boundaries. |
 | `--policy` | `uniform` | Use uniform sampling or `guided` selection. Guided favors less-visited projected transitions, with periodic uniform picks. |
 | `--campaign-seed` | `1` | Seed the host policy’s choices. Use a nonnegative integer. |
 | `--simulation-seed` | `1` | Seed GoSim execution independently of the host policy. |
@@ -103,9 +84,10 @@ concurrency coverage count operation phases and active and held operations.
 
 ### Read the JSON report and exit code
 
-Everett writes a versioned JSON summary to standard output. Redirect output
-to a file and keep the process exit code. Use the built binary in automation
-so the shell receives Everett’s own exit status.
+Everett writes a versioned JSON summary to standard output by default. Use
+`--format json` in automation if you want to specify the format explicitly.
+All formats use the same exit codes. Use the built binary in automation so
+the shell receives Everett's own exit status.
 
 | Exit | Meaning |
 | ---: | --- |
@@ -130,11 +112,11 @@ diagnostic evidence.
 
 ## Inspect and replay a finding
 
-Use the replay artifact path from `findings[].artifact`. If you ran the demo,
-this command extracts that path from its report.
+Copy the artifact path from the replay command in the text output or from a
+confirmed entry in the JSON `findings` array. Use that path in both commands.
 
 ```sh
-artifact=$(python3 -c 'import json; print(json.load(open(".gosim/demo/explore.json"))["findings"][0]["artifact"])')
+artifact='/path/from/the/explore/report'
 .gosim/everett inspect "$artifact"
 .gosim/everett replay --mode exact "$artifact"
 ```
@@ -170,11 +152,11 @@ python3 scripts/everett-ci.py regression .gosim/ci-regressions
 
 The workflow builds the unchanged baseline and replays the reviewed fixture.
 It saves a witness for that build and confirms exact replay. It then copies
-the checkout into a temporary directory, applies the one-line product patch,
+the checkout into a temporary directory, changes the one line that clears the queue,
 runs the standalone Go tests, and builds the corrected worker. Both workers
 use the same harness, peer, preservation check, seed, and decisions. The
 patch preserves records collected after the acknowledged batch was prepared.
-[Product correction](../examples/collector/product-correction.patch) · [Reviewed failing fixture](synthetic-regressions/overlap-lost-record.json)
+[Reviewed failing fixture](synthetic-regressions/overlap-lost-record.json)
 
 | Report | Exit | Evidence |
 | --- | ---: | --- |
@@ -191,15 +173,49 @@ still exit 1 because the property is violated. Inspect the report when
 replay exits 2. A changed build, a missing trigger, and trace divergence
 have different implications for the next run.
 
+## Explore your own Go project
+
+Install the CLI from the published module, then add the SDK in your test module.
+
+```sh
+GOTOOLCHAIN=go1.26.12 go install github.com/jalsol/everett/cmd/everett@v0.1.0
+go get github.com/jalsol/everett/scenario@v0.1.0
+```
+
+In a top-level Go test, call `scenario.RunTest(t, plan)`. The plan names the
+actions Everett can order and the check to run afterward. Run both commands
+from the package containing the test.
+
+```sh
+go test
+everett explore --test TestOrder --format text
+```
+
+`go test` runs one legal order. Everett compiles the ordinary Go test
+binary and starts a fresh test process for each order. Use `--package` to
+select a package from the test module's root.
+[Standalone checkout example](https://github.com/jalsol/everett-checkout-example)
+
+Each named action runs once. Use `After: []string{"open-cart"}` to declare a
+prerequisite. Increase `--depth` and `--runs` for larger plans. Put
+`RunTest` at the end of the test, return a `Check` error for a property
+violation, and use `t.Cleanup` for cleanup. An action error makes that order
+incomplete.
+
+Project tests run with Go's native runtime. Everett explores the order of
+the registered actions. For overlap within an action, use the SDK below to
+control a checkpoint. You can inspect a saved finding, replay it exactly on
+the same build, or replay it in regression mode after a fix.
+
 ## Use the Go SDK
 
 Import `github.com/jalsol/everett/scenario` to build scenarios in Go tests.
 Use `scenario.New("collector")` to create a runner and `Register` to install
 named actions with a `Run` function and optional availability predicate.
 Actions should honor their context. The SDK uses ordinary Go timers on the
-host and virtual time inside a GoSim worker. The bundled CLI is wired to
-Everett’s synthetic collector. Use the Go SDK directly for application-specific
-actions and adapters.
+host and virtual time inside a GoSim worker. The bundled collector uses that
+worker path, and project tests can use the SDK to coordinate their own
+application-specific actions and adapters.
 
 ### Coordinate concurrent actions
 
@@ -276,7 +292,8 @@ commands locally to retain the JSON reports and replay evidence.
 
 | Symptom | What to check |
 | --- | --- |
-| Missing prebuilt worker or worker identity mismatch | Run from the checkout root with the pinned toolchain. Rebuild the worker after source or configuration changes. |
+| GoSim worker build fails | Check the error in the JSON report. The build needs the pinned Go toolchain and a C compiler. For an offline build, populate the module cache first. |
+| Missing worker during replay | Run `explore` or build the worker for the current checkout with `GOTOOLCHAIN=go1.26.12 go tool gosim build-tests ./internal/replay`. |
 | Module lookup disabled | Run `go mod download all` with network access before setting `GOPROXY=off`. Check for a stale exported `GOPROXY` on a fresh checkout. |
 | Native test fails with a `runtime.newcoro` link error | Use `go test -ldflags=-checklinkname=0 ./internal/replay` for the native GoSim harness. |
 | `wall-time-limit`, `run-limit`, or `depth-limit` | Read `campaign.remaining` and adjust the corresponding discovery budget. Preserve incomplete results when comparing campaign outcomes. |

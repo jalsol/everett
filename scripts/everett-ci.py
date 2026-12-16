@@ -11,7 +11,6 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCT_SOURCE = Path("examples/collector/product/collector.go")
-PRODUCT_CORRECTION = ROOT / "examples" / "collector" / "product-correction.patch"
 GO_ENV = {**os.environ, "GOTOOLCHAIN": "go1.26.12"}
 OFFLINE_ENV = {**GO_ENV, "GOPROXY": "off"}
 POLICIES = ("uniform", "guided")
@@ -28,12 +27,14 @@ def prepare_corrected(root):
         ROOT, root, ignore=shutil.ignore_patterns(".git", ".gosim", "__pycache__"),
         symlinks=True,
     )
-    stats = subprocess.check_output(
-        ["git", "apply", "--numstat", PRODUCT_CORRECTION], cwd=root, text=True,
+    path = root / PRODUCT_SOURCE
+    source = path.read_text(encoding="utf-8")
+    clear_queue = "\tc.queue = nil\n"
+    require(source.count(clear_queue) == 1, "Expected one whole-queue clear in the baseline collector.")
+    path.write_text(
+        source.replace(clear_queue, "\tc.queue = slices.Delete(c.queue, 0, len(batch))\n"),
+        encoding="utf-8",
     )
-    require(stats.strip().splitlines() == [f"1\t1\t{PRODUCT_SOURCE.as_posix()}"],
-            "The correction must change one line in the product source.")
-    subprocess.run(["git", "apply", PRODUCT_CORRECTION], cwd=root, check=True)
     subprocess.run(
         ["python3", "examples/collector/check-product.py"],
         cwd=root, env=OFFLINE_ENV, check=True,
@@ -44,13 +45,16 @@ def build(root=ROOT):
     if root == ROOT:
         subprocess.run(["go", "mod", "download", "all"], cwd=root, env=GO_ENV, check=True)
     subprocess.run(
-        ["go", "tool", "gosim", "build-tests", "./internal/replay"],
+        ["go", "build", "-o", ".gosim/everett", "./cmd/everett"],
         cwd=root,
         env=OFFLINE_ENV,
         check=True,
     )
+
+
+def build_worker(root):
     subprocess.run(
-        ["go", "build", "-o", ".gosim/everett", "./cmd/everett"],
+        ["go", "tool", "gosim", "build-tests", "./internal/replay"],
         cwd=root,
         env=OFFLINE_ENV,
         check=True,
@@ -101,6 +105,7 @@ def validate_fixture(path):
 
 
 def regression(reports):
+    build_worker(ROOT)
     subprocess.run(
         [
             "go", "test", "-ldflags=-checklinkname=0", "./internal/replay",
@@ -135,6 +140,7 @@ def regression(reports):
         corrected = Path(directory) / "checkout"
         prepare_corrected(corrected)
         build(corrected)
+        build_worker(corrected)
         exact = run_everett(
             reports / "corrected-exact.json", 2, "replay", "--mode", "exact", witness_path, root=corrected,
         )
@@ -205,6 +211,7 @@ def main():
     if args.mode == "regression":
         regression(reports)
     else:
+        # Let explore prepare the worker, as it does for a local user.
         discovery(reports)
 
 

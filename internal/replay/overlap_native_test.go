@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	overlap "github.com/jalsol/everett/examples/collector"
+	overlap "github.com/jalsol/everett/internal/replay/collectorscenario"
 	"github.com/jalsol/everett/scenario"
 )
 

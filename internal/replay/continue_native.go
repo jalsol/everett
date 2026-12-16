@@ -38,6 +38,13 @@ func overlapDecision(choice string) Decision {
 	return decision
 }
 
+func scenarioDecision(input Scenario, choice string) Decision {
+	if input.Project != nil {
+		return Decision{Action: choice}
+	}
+	return overlapDecision(choice)
+}
+
 // continueHistory runs a known prefix, then chooses at most steps additional
 // decisions. The RNG belongs to the host and never changes the simulation seed.
 func continueHistory(ctx context.Context, run historyRunner, input Scenario, simulationSeed int64, campaignSeed uint64, steps int, policy continuationPolicy) (Artifact, error) {
@@ -69,7 +76,7 @@ func continueHistory(ctx context.Context, run historyRunner, input Scenario, sim
 			return Artifact{}, fmt.Errorf("policy chose unavailable action %q at boundary %d", choice, boundary.ID)
 		}
 		previous, fork = &outcome, boundary.ID
-		input.Decisions = append(input.Decisions, overlapDecision(choice))
+		input.Decisions = append(input.Decisions, scenarioDecision(input, choice))
 		steps--
 	}
 }

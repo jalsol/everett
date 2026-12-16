@@ -31,11 +31,17 @@ type Decision struct {
 	Record string `json:"record"`
 }
 
+type ProjectTest struct {
+	Package string `json:"package"`
+	Name    string `json:"name"`
+}
+
 type Scenario struct {
 	Version   int            `json:"version"`
 	Fixture   Fixture        `json:"fixture"`
 	Frontier  bool           `json:"frontier,omitempty"`
 	Overlap   *OverlapConfig `json:"overlap,omitempty"`
+	Project   *ProjectTest   `json:"project_test,omitempty"`
 	Decisions []Decision     `json:"decisions"`
 }
 
@@ -98,6 +104,11 @@ func (f Fixture) digest() string {
 }
 
 func (s Scenario) fixtureDigest() string {
+	if s.Project != nil {
+		data, _ := json.Marshal(s.Project)
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
 	if s.Overlap == nil {
 		return s.Fixture.digest()
 	}
@@ -121,6 +132,18 @@ func decodeJSON(data []byte, dst any) error {
 func (s Scenario) validate() error {
 	if s.Version != artifactVersion {
 		return fmt.Errorf("unsupported scenario version %d", s.Version)
+	}
+	if s.Project != nil {
+		if s.Overlap != nil || s.Project.Package == "" || s.Project.Name == "" ||
+			len(s.Decisions) > maxDecisions || (!s.Frontier && len(s.Decisions) == 0) {
+			return fmt.Errorf("invalid project test scenario or decision count")
+		}
+		for _, decision := range s.Decisions {
+			if decision.Action == "" || decision.Record != "" {
+				return fmt.Errorf("invalid project test decision %q", decision.Action)
+			}
+		}
+		return nil
 	}
 	if s.Overlap != nil {
 		return s.validateOverlap()

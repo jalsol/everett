@@ -15,6 +15,7 @@ type policyState struct {
 	policy     Policy
 	random     *rand.Rand
 	selections int
+	project    bool
 }
 
 func (p *policyState) selectCandidate(eligible []int, pending []Candidate, histories []History, coverage coverageIndex) int {
@@ -32,7 +33,7 @@ func (p *policyState) selectCandidate(eligible []int, pending []Candidate, histo
 			coverage.Concurrency.visits(source.Concurrency, c.Action)
 	}
 	newTrigger := func(c Candidate) bool {
-		return c.Action == finishSync && coverage.Triggers[preservationCheck] == 0
+		return !p.project && c.Action == finishSync && coverage.Triggers[preservationCheck] == 0
 	}
 	best := eligible[0]
 	for _, index := range eligible[1:] {

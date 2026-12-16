@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	overlap "github.com/jalsol/everett/examples/collector"
+	overlap "github.com/jalsol/everett/internal/replay/collectorscenario"
 )
 
 type Request struct {
@@ -45,6 +45,7 @@ type HistoryReport struct {
 }
 
 type CampaignReport struct {
+	Project        *ProjectTest    `json:"project_test,omitempty"`
 	Policy         Policy          `json:"policy"`
 	CampaignSeed   uint64          `json:"campaign_seed"`
 	SimulationSeed int64           `json:"simulation_seed"`
@@ -173,12 +174,19 @@ func verdictResult(values []Verdict, required []string) (int, string) {
 	return 0, ""
 }
 
+func scenarioProperty(input Scenario) string {
+	if input.Project != nil {
+		return input.Project.Name
+	}
+	return preservationCheck
+}
+
 func executeSearch(ctx context.Context, request Request, run historyRunner) Summary {
 	campaign, err := explore(ctx, run, request.Search)
 	if err != nil {
 		return NewSummary("explore", 2, err.Error())
 	}
-	required := []string{preservationCheck}
+	required := []string{scenarioProperty(request.Search.Input)}
 	var all []Verdict
 	histories := make([]HistoryReport, 0, len(campaign.Histories))
 	var findings []FindingReport
@@ -227,7 +235,8 @@ func executeSearch(ctx context.Context, request Request, run historyRunner) Summ
 	}
 	summary := NewSummary("explore", code, reason)
 	summary.Required, summary.Verdicts, summary.Findings = required, all, findings
-	summary.Campaign = &CampaignReport{Policy: campaign.Policy, CampaignSeed: campaign.CampaignSeed, SimulationSeed: campaign.SimulationSeed,
+	summary.Campaign = &CampaignReport{Project: request.Search.Input.Project, Policy: campaign.Policy,
+		CampaignSeed: campaign.CampaignSeed, SimulationSeed: campaign.SimulationSeed,
 		Runs: campaign.Runs, ElapsedNS: int64(campaign.Elapsed), Exhaustive: campaign.Exhaustive,
 		Stop: campaign.Stop, Remaining: campaign.Remaining, Histories: histories, Coverage: campaign.Coverage}
 	return summary

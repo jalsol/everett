@@ -1,76 +1,101 @@
-# Collector overlap example
+# Find and replay a collector bug with Everett
 
-The collector product is an ordinary Go package.
-A successful `Collect` accepts a record into memory. A full `Sync` offers
-every record pending at its start and returns successfully without calling the
-peer when the queue is empty. A successful peer reply acknowledges exactly the
-batch it received. Run the native build and tests offline in a temporary Go
-module with `python3 examples/collector/check-product.py` from the checkout root.
-[Collector source](product/collector.go)
+Everett explores two orders for saving a record and finishing a sync. It finds
+that record B is lost when the collector saves it before the first sync finishes.
 
-The harness calls the product through its public API. Its peer
-copies the upload containing **A** and then holds the reply at
-`batch-prepared`. The product's queue lock is free, so `Collect` can accept
-**B** while the peer waits. Choosing `finish-sync` releases the reply and joins
-the first sync. Teardown cancels the held reply when a run stops at a frontier.
-[Harness source](scenario.go)
+## Build Everett
 
-The baseline clears the whole queue once the peer acknowledges the first
-batch. If B is accepted before the reply, that clear removes B too.
+Build the Everett CLI from the repository root on Linux amd64 with Go and
+a C compiler. This creates the command you use to select and explore the
+bundled collector scenario.
 
-## How discovery finds it
-
-`run.py` runs `.gosim/everett explore` with no saved failing history.
-Each worker run replays the decisions recorded so far, then stops at the next
-choice boundary and reports the actions that are available there. Discovery
-keeps a frontier of untried choices, adds one child for each choice, and
-verifies that the child run shares the parent's recorded prefix. The example
-starts with sync held at `batch-prepared`, so the first boundary is the same
-one shown above:
-
-```text
-sync held at batch-prepared
-├─ collect → finish-sync → follow-up uploads [] → violation
-└─ finish-sync → collect → follow-up uploads [B] → satisfied
+```sh
+GOTOOLCHAIN=go1.26.12 go build -o .gosim/everett ./cmd/everett
 ```
 
-Discovery tries both orders and finds the violation in the first branch
-without being told the failing order. It then reruns that history twice to
-confirm it reproduces the same verdict and saves the confirmed artifact for
-inspection and exact replay.
+## Find the failure
 
-## Where the collector is started
-
-There is no `main` in this directory. GoSim runs the collector as a worker
-test. `run.py` builds the `everett` CLI and the worker from `internal/replay`;
-the worker entry is `TestCollectorWorker`, which calls `collector.Begin` from
-this package and reports each boundary back to the CLI. The CLI chooses the
-actions, records the decisions, and replays the resulting history.
-
-## Discover and replay the failure in GoSim
-
-On Linux amd64 with a C compiler and Python 3, run the full
-demo from the checkout root. It builds the pinned worker, gives Everett the
-two available choices, and starts discovery without a saved failing history.
-
-```text
-python3 examples/collector/run.py
+```sh
+.gosim/everett explore --scenario collector --format text
 ```
 
-The Python runner checks both completion orders and their shared prefix,
-then confirms that only the overlap omits B. It inspects the artifact and
-compares the exact replay's trace, verdict, and checksum with the saved run.
-It writes all reports and findings under `.gosim/demo/` at the checkout root.
-Start with `explore.json` to find the saved artifact, or read
-`inspected.json` for the decisions and trace together.
+`--scenario collector` runs the Go collector in
+`examples/collector/product/collector.go`. The GoSim harness calls its
+`Collect` and `Sync` methods and controls when the peer acknowledges a
+batch. The plain Go demo below uses the same collector with its own peer.
+[Collector source](product/collector.go) · [GoSim harness](../../internal/replay/collectorscenario/session.go)
 
-After replaying the saved artifact, the runner prints the failing scenario
-with the expected records and the peer's actual uploads.
+The first `explore` builds the GoSim worker automatically. Later runs reuse
+it or rebuild it when the source or configuration changes.
+
+Everett tries both orders. Exit code `1` means it confirmed a violation.
+The short summary shows the order and the failed check.
 
 ```text
-Failing scenario: collect -> finish-sync
-Expected follow-up: [B]
-Observed follow-up uploads: []
+Scenario: collector
+Confirmed violation of preserve-unacknowledged-record
+  Affected records [B]
+  Order: collect B -> finish-sync
+  Follow-up expected [B], received []
 ```
 
-[CLI flags, replay modes, and troubleshooting](../../docs/user-manual.md)
+### See the events between decisions
+
+```sh
+.gosim/everett explore --scenario collector --format trace
+```
+
+The detailed view prints every record in order, including the choices Everett
+had at each decision. This excerpt shows the overlap in the middle of the
+timeline.
+
+```text
+    7. Peer held its reply
+    8. Options at decision 1: collect or finish-sync
+    9. Choose collect B
+    10. Started collect #3
+    11. Collector accepted B
+    12. Returned from collect #3
+    13. Coordinator saw collect #3 finish
+    14. Options at decision 2: finish-sync
+    15. Choose finish-sync
+    16. Peer reply released
+    17. Peer acknowledged [A]
+```
+
+The default `--format json` includes each history's `decisions` and
+`peer_evidence` under `campaign.histories`.
+
+## Inspect and replay it
+
+Copy the artifact path from the printed replay command, then run these
+commands.
+
+```sh
+artifact='/path/from/the/explore/report'
+.gosim/everett inspect "$artifact"
+.gosim/everett replay --mode exact "$artifact"
+```
+
+In the inspection report, `artifact.expected.records` interleaves the chosen
+actions with peer events, including the acknowledgment and the end of the
+follow-up sync. Exact replay returns `1` again when it reproduces the failure
+with the same trace, verdict, and checksum.
+[Report fields and exit codes](../../docs/user-manual.md#read-the-json-report-and-exit-code)
+
+## Run the collector in plain Go
+
+This small program prints both outcomes directly.
+
+```sh
+go run ./examples/collector
+```
+
+```text
+B collected before the first reply. Follow-up sent []
+B collected after the first sync.   Follow-up sent [B]
+```
+
+[Native demo](main.go) · [Collector source](product/collector.go)
+
+[How the harness controls the peer](../../internal/replay/collectorscenario/session.go) · [Verify the product fix](../../docs/user-manual.md#verify-the-collector-correction-across-two-builds)

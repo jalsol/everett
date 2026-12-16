@@ -1,6 +1,5 @@
-// Package collector runs the collector overlap campaign through the public
-// product API and the peer's upload boundary.
-package collector
+// Package collectorscenario coordinates the collector's overlap in GoSim.
+package collectorscenario
 
 import (
 	"context"

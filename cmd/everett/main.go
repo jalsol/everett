@@ -1,4 +1,4 @@
-// everett launches the native replay driver and reports its result as JSON.
+// everett launches the native replay driver and reports its result.
 package main
 
 import (
@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,24 +19,35 @@ import (
 	"github.com/jalsol/everett/internal/replay"
 )
 
+const collectorScenario = "collector"
+
 func main() {
-	summary := dispatch(os.Args[1:])
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(summary); err != nil {
+	summary, format := dispatch(os.Args[1:])
+	var err error
+	if format == "json" {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		err = encoder.Encode(summary)
+	} else {
+		_, err = io.WriteString(os.Stdout, renderExploration(summary, os.Args[0], format == "trace"))
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	os.Exit(summary.ExitCode)
 }
 
-func dispatch(args []string) replay.Summary {
+func dispatch(args []string) (replay.Summary, string) {
+	format := "json"
 	if len(args) == 0 {
-		return replay.NewSummary("", 2, "usage: everett explore|inspect|replay")
+		return replay.NewSummary("", 2, "usage: everett explore|inspect|replay"), format
 	}
 	command := args[0]
 	request := replay.Request{Command: command}
-	invalid := func(err error) replay.Summary { return replay.NewSummary(command, 2, err.Error()) }
+	invalid := func(err error) (replay.Summary, string) {
+		return replay.NewSummary(command, 2, err.Error()), format
+	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	switch command {
@@ -43,7 +55,7 @@ func dispatch(args []string) replay.Summary {
 		if len(args) != 2 {
 			return invalid(errors.New("usage: everett inspect ARTIFACT"))
 		}
-		return replay.Inspect(args[1])
+		return replay.Inspect(args[1]), format
 	case "replay":
 		flags.StringVar(&request.Mode, "mode", "", "exact or regression")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -58,6 +70,18 @@ func dispatch(args []string) replay.Summary {
 		}
 		request.Artifact = path
 	case "explore":
+		name := flags.String("scenario", "", "built-in scenario to explore (default collector)")
+		test := flags.String("test", "", "top-level Go test that registers an Everett scenario")
+		pkg := flags.String("package", "", "Go package containing --test (default current package)")
+		flags.Func("format", "output format: json, text, or trace", func(value string) error {
+			switch value {
+			case "json", "text", "trace":
+				format = value
+				return nil
+			default:
+				return fmt.Errorf("unknown output format %q (use json, text, or trace)", value)
+			}
+		})
 		policy := flags.String("policy", "uniform", "uniform or guided")
 		flags.StringVar(&request.Output, "output", ".gosim/findings", "directory for retained evidence")
 		flags.IntVar(&request.Search.Runs, "runs", 5, "maximum worker runs")
@@ -73,6 +97,15 @@ func dispatch(args []string) replay.Summary {
 			request.Search.WallTime <= 0 || request.ReductionAttempts < 0 {
 			return invalid(errors.New("invalid exploration limits or arguments"))
 		}
+		if *name != "" && *name != collectorScenario {
+			return invalid(fmt.Errorf("unknown scenario %q (available: %s)", *name, collectorScenario))
+		}
+		if *test != "" && *name != "" {
+			return invalid(errors.New("select either --test or --scenario"))
+		}
+		if *pkg != "" && *test == "" {
+			return invalid(errors.New("--package requires --test"))
+		}
 		request.Search.Policy = replay.Policy(*policy + "-v1")
 		if request.Search.Policy != replay.Uniform && request.Search.Policy != replay.Guided {
 			return invalid(fmt.Errorf("unknown policy %q", *policy))
@@ -82,7 +115,11 @@ func dispatch(args []string) replay.Summary {
 			return invalid(err)
 		}
 		request.Output = output
-		request.Search.Input = replay.Scenario{Version: 1, Overlap: &replay.OverlapConfig{Holds: true}}
+		if *test == "" {
+			request.Search.Input = replay.Scenario{Version: 1, Overlap: &replay.OverlapConfig{Holds: true}}
+		} else {
+			request.Search.Input.Project = &replay.ProjectTest{Package: *pkg, Name: *test}
+		}
 	default:
 		return invalid(fmt.Errorf("unknown command %q", command))
 	}
@@ -90,10 +127,24 @@ func dispatch(args []string) replay.Summary {
 	if err != nil {
 		return invalid(err)
 	}
-	return summary
+	return summary, format
 }
 
 func invoke(request replay.Request) (replay.Summary, error) {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	project := request.Search.Input.Project
+	if request.Command == "replay" {
+		inspection := replay.Inspect(request.Artifact)
+		if inspection.Artifact == nil {
+			return replay.Summary{}, errors.New(inspection.Error)
+		}
+		project = inspection.Artifact.Scenario.Project
+	}
+	if project != nil {
+		return replay.RunProject(ctx, request, *project)
+	}
+
 	root, err := os.Getwd()
 	if err != nil {
 		return replay.Summary{}, err
@@ -102,6 +153,14 @@ func invoke(request replay.Request) (replay.Summary, error) {
 	if err != nil || !bytes.HasPrefix(module, []byte("module github.com/jalsol/everett\n")) {
 		return replay.Summary{}, errors.New("run explore or replay from the Everett checkout root")
 	}
+	env := append(os.Environ(), "GOTOOLCHAIN=go1.26.12")
+	workerDir := filepath.Join(root, "internal", "replay")
+	if request.Command == "explore" {
+		if err := prepareExploreWorker(ctx, workerDir, env); err != nil {
+			return replay.Summary{}, err
+		}
+	}
+
 	directory, err := os.MkdirTemp("", "everett-driver-")
 	if err != nil {
 		return replay.Summary{}, err
@@ -116,16 +175,16 @@ func invoke(request replay.Request) (replay.Summary, error) {
 		return replay.Summary{}, err
 	}
 	binary := filepath.Join(directory, "driver")
-	ctx, cancel := context.WithTimeout(context.Background(), max(2*time.Minute, request.Search.WallTime+time.Minute))
+	ctx, cancel := context.WithTimeout(ctx, max(2*time.Minute, request.Search.WallTime+time.Minute))
 	defer cancel()
 	build := exec.CommandContext(ctx, "go", "test", "-c", "-ldflags=-checklinkname=0", "-o", binary, "./internal/replay")
-	build.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.12")
+	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {
 		return replay.Summary{}, fmt.Errorf("build native driver: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	cmd := exec.CommandContext(ctx, binary, "-test.run=^TestEverettDriver$")
-	cmd.Dir = filepath.Join(root, "internal", "replay")
-	cmd.Env = append(build.Env, "EVERETT_DRIVER_REQUEST="+input, "EVERETT_DRIVER_RESPONSE="+output)
+	cmd.Dir = workerDir
+	cmd.Env = append(env, "EVERETT_DRIVER_REQUEST="+input, "EVERETT_DRIVER_RESPONSE="+output)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return replay.Summary{}, fmt.Errorf("native driver: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -141,4 +200,32 @@ func invoke(request replay.Request) (replay.Summary, error) {
 		return summary, errors.New("invalid driver response")
 	}
 	return summary, nil
+}
+
+func prepareExploreWorker(ctx context.Context, dir string, env []string) error {
+	// GoSim checks the current source closure and build identity, which also
+	// catches changes in imported packages, the toolchain, and configuration.
+	lookup := exec.CommandContext(ctx, "go", "tool", "gosim", "lookup-test", ".")
+	lookup.Dir, lookup.Env = dir, env
+	out, err := lookup.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	// The pinned GoSim CLI reports cache misses and invalid artifacts here.
+	// Other errors, such as invalid configuration, need their own diagnostics.
+	if !bytes.Contains(out, []byte(" unavailable for the selected identity and current sources:")) &&
+		!bytes.Contains(out, []byte("gosim: verify prebuilt ")) {
+		return fmt.Errorf("look up GoSim worker: %w: %s", err, bytes.TrimSpace(out))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	fmt.Fprintln(os.Stderr, "Building the GoSim worker for exploration…")
+	build := exec.CommandContext(ctx, "go", "tool", "gosim", "build-tests", ".")
+	build.Dir, build.Env = dir, env
+	if out, err := build.CombinedOutput(); err != nil {
+		return fmt.Errorf("build GoSim worker: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
 }

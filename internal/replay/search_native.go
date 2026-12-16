@@ -50,13 +50,15 @@ type Campaign struct {
 }
 
 func explore(ctx context.Context, run historyRunner, options SearchOptions) (result Campaign, err error) {
-	if options.Runs < 1 || options.Depth < 0 || options.WallTime <= 0 || options.Input.Overlap == nil {
-		return Campaign{}, fmt.Errorf("search needs an overlap fixture and valid run, depth, and wall-time limits")
+	if options.Runs < 1 || options.Depth < 0 || options.WallTime <= 0 ||
+		(options.Input.Overlap == nil && options.Input.Project == nil) {
+		return Campaign{}, fmt.Errorf("search needs a scenario and valid run, depth, and wall-time limits")
 	}
 	if options.Policy != Uniform && options.Policy != Guided {
 		return Campaign{}, fmt.Errorf("unknown policy %q", options.Policy)
 	}
-	policy := policyState{policy: options.Policy, random: newPolicyRandom(options.CampaignSeed)}
+	policy := policyState{policy: options.Policy, random: newPolicyRandom(options.CampaignSeed), project: options.Input.Project != nil}
+	required := []string{scenarioProperty(options.Input)}
 	started := time.Now()
 	defer func() { result.Elapsed = time.Since(started) }()
 	ctx, cancel := context.WithTimeout(ctx, options.WallTime)
@@ -93,7 +95,7 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 		if next.Parent != 0 {
 			parent := result.Histories[next.Parent-1]
 			history.Parent = parent.ID
-			input.Decisions = append(slices.Clone(parent.Artifact.Scenario.Decisions), overlapDecision(next.Action))
+			input.Decisions = append(slices.Clone(parent.Artifact.Scenario.Decisions), scenarioDecision(input, next.Action))
 		}
 		actual, err := run(ctx, input, options.SimulationSeed)
 		result.Runs++
@@ -117,7 +119,7 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 			history.Prefix = prefix
 		}
 		if history.Rejection == "" && !actual.Expected.Frontier {
-			if code, reason := verdictResult(actual.Expected.Verdicts, []string{preservationCheck}); code == 2 {
+			if code, reason := verdictResult(actual.Expected.Verdicts, required); code == 2 {
 				history.Rejection = reason
 			}
 		}
