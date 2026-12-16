@@ -3,7 +3,7 @@
 ## 1. Explore valid branches
 
 - [x] 1.1 Use the verified overlap fixture to expose prefix discovery. Check that a frontier stop returns stable enabled choices before cleanup, and unavailable choices identify the first invalid decision.
-- [ ] 1.2 Implement bounded generated continuations with separate campaign and simulation seeds. Verify replay consumes the recorded suffix even after the policy changes.
+- [x] 1.2 Implement bounded generated continuations with separate campaign and simulation seeds. Verify replay consumes the recorded suffix even after the policy changes.
 - [ ] 1.3 Retain parent-linked histories and per-boundary evidence. Test rejection of false siblings, retention of two incoming histories and deterministic results at a fixed work budget.
 - [ ] 1.4 Document and exercise run, depth and wall-time limits. Verify exhaustion reports remaining choices and never marks an unfinished campaign exhaustive.
 
