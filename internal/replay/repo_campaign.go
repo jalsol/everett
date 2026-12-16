@@ -5,11 +5,15 @@ package replay
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"math/rand/v2"
 	"sort"
 	"strings"
 	"time"
 )
+
+const repoPreparationWallLimit = 5 * time.Minute
 
 type RepositoryRequest struct {
 	Pattern      string
@@ -20,6 +24,7 @@ type RepositoryRequest struct {
 	Output       string
 	Policy       Policy
 	DiscoverOnly bool
+	Progress     io.Writer
 }
 
 type repoCaseParent struct {
@@ -84,16 +89,18 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 	if request.Output == "" {
 		request.Output = ".gosim/findings"
 	}
-	runCtx, cancel := context.WithTimeout(ctx, request.WallTime)
-	defer cancel()
+	prepareCtx, cancelPrepare := context.WithTimeout(ctx, repoPreparationWallLimit)
+	defer cancelPrepare()
 	discoveryStart := time.Now()
-	inventory, err := DiscoverRepository(runCtx, request.Pattern)
+	inventory, err := DiscoverRepository(prepareCtx, request.Pattern)
 	if err != nil {
 		return Summary{}, err
 	}
 	report := repoDiscoveryReport(inventory, request)
 	report.DiscoverOnly = false
 	report.DiscoveryNS = time.Since(discoveryStart).Nanoseconds()
+	repoProgress(request, "discovered %d packages and %d targets in %s",
+		len(inventory.Packages), len(inventory.Targets), time.Since(discoveryStart).Round(time.Millisecond))
 	if len(inventory.Targets) == 0 {
 		report.Stop = "no-targets"
 		report.ElapsedNS = time.Since(started).Nanoseconds()
@@ -101,12 +108,17 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 		summary.Repository = &report
 		return summary, nil
 	}
+	repoProgress(request, "preparing module copy")
 	preparationStart := time.Now()
-	workspace, err := prepareRepoWorkspace(runCtx, inventory, inventory.Targets, request.Output)
-	report.PreparationNS = time.Since(preparationStart).Nanoseconds()
+	workspace, err := prepareRepoWorkspace(prepareCtx, inventory, inventory.Targets, request.Output)
 	if err != nil {
+		report.PreparationNS = time.Since(preparationStart).Nanoseconds()
 		report.Stop = "preparation-failed"
 		reason := "prepare repository copy: " + err.Error()
+		if prepareCtx.Err() != nil && ctx.Err() == nil {
+			report.Stop = "preparation-time-limit"
+			reason = fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
+		}
 		markTargetsUnattempted(&report, reason)
 		report.ElapsedNS = time.Since(started).Nanoseconds()
 		summary := NewSummary("fuzz", 2, reason)
@@ -114,9 +126,10 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 		return summary, nil
 	}
 	defer workspace.close()
-	if runCtx.Err() != nil {
-		report.Stop = "wall-time-limit"
-		reason := "wall time limit reached during repository preparation"
+	if prepareCtx.Err() != nil {
+		report.PreparationNS = time.Since(preparationStart).Nanoseconds()
+		report.Stop = "preparation-time-limit"
+		reason := fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
 		markTargetsUnattempted(&report, reason)
 		report.ElapsedNS = time.Since(started).Nanoseconds()
 		summary := NewSummary("fuzz", 2, reason)
@@ -124,15 +137,39 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 		return summary, nil
 	}
 	campaign := &repoCampaign{
-		ctx: runCtx, request: request, report: &report, workspace: workspace, inventory: inventory,
+		request: request, report: &report, workspace: workspace, inventory: inventory,
 		workers: make(map[string]*repoWorker), workerErrors: make(map[string]string),
-		runsLeft: request.Runs, started: started, deadline: started.Add(request.WallTime),
+		runsLeft: request.Runs, started: started,
 	}
+	campaign.prepareWorkers(prepareCtx)
+	report.PreparationNS = time.Since(preparationStart).Nanoseconds()
+	if prepareCtx.Err() != nil {
+		report.Stop = "preparation-time-limit"
+		reason := fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
+		markTargetsUnattempted(&report, reason)
+		report.ElapsedNS = time.Since(started).Nanoseconds()
+		summary := NewSummary("fuzz", 2, reason)
+		summary.Repository = &report
+		return summary, nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, request.WallTime)
+	defer cancel()
+	campaign.ctx = runCtx
+	campaign.deadline = time.Now().Add(request.WallTime)
+	repoProgress(request, "exploring %d targets with %d runs and %s wall time",
+		len(inventory.Targets), request.Runs, request.WallTime)
 	campaign.setupStates()
 	campaign.start()
 	campaign.finish()
 	summary := campaign.summary()
 	return summary, campaign.err
+}
+
+func repoProgress(request RepositoryRequest, format string, args ...any) {
+	if request.Progress == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(request.Progress, "everett: "+format+"\n", args...)
 }
 
 func repoDiscoveryReport(inventory RepoInventory, request RepositoryRequest) RepoCampaignReport {
@@ -148,9 +185,13 @@ func repoDiscoveryReport(inventory RepoInventory, request RepositoryRequest) Rep
 			Status: "discovered",
 		}
 		for _, route := range target.Routes {
+			packagePath := route.Package
+			if packagePath == "" {
+				packagePath = target.Package
+			}
 			routeReport := RepoRouteReport{
 				Route: route.Pattern, Method: route.Method, Path: route.Path,
-				Package: target.Package, Target: target.ID,
+				Package: packagePath, Target: target.ID,
 			}
 			targetReport.Routes = append(targetReport.Routes, routeReport)
 			report.Routes = append(report.Routes, routeReport)
@@ -162,7 +203,7 @@ func repoDiscoveryReport(inventory RepoInventory, request RepositoryRequest) Rep
 
 func markTargetsUnattempted(report *RepoCampaignReport, reason string) {
 	for index := range report.Targets {
-		if report.Targets[index].Status == "discovered" || report.Targets[index].Status == "" {
+		if report.Targets[index].Status == "discovered" || report.Targets[index].Status == "pending" || report.Targets[index].Status == "" {
 			report.Targets[index].Status = "unattempted"
 			report.Targets[index].Reason = reason
 		}
@@ -179,13 +220,44 @@ func (c *repoCampaign) setupStates() {
 			routes: make(map[string]*RepoRouteReport), seen: make(map[string]bool),
 		}
 		for _, route := range target.Routes {
+			packagePath := route.Package
+			if packagePath == "" {
+				packagePath = target.Package
+			}
 			report := &RepoRouteReport{
 				Route: route.Pattern, Method: route.Method, Path: route.Path,
-				Package: target.Package, Target: target.ID,
+				Package: packagePath, Target: target.ID,
 			}
 			state.routes[route.Pattern] = report
 		}
 		c.states = append(c.states, state)
+	}
+}
+
+func (c *repoCampaign) prepareWorkers(ctx context.Context) {
+	packageSet := make(map[string]bool)
+	for _, target := range c.inventory.Targets {
+		packageSet[target.Package] = true
+	}
+	packages := make([]string, 0, len(packageSet))
+	for packagePath := range packageSet {
+		packages = append(packages, packagePath)
+	}
+	sort.Strings(packages)
+	for index, packagePath := range packages {
+		if ctx.Err() != nil {
+			return
+		}
+		repoProgress(c.request, "building worker for %s (%d/%d)", packagePath, index+1, len(packages))
+		worker, err := prepareRepoWorker(ctx, c.workspace, packagePath)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			c.workerErrors[packagePath] = "build failed: " + err.Error()
+			continue
+		}
+		c.workers[packagePath] = worker
 	}
 }
 

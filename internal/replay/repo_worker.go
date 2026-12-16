@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -44,7 +43,7 @@ func prepareRepoWorker(ctx context.Context, workspace *repoWorkspace, packagePat
 		if !isGosimCacheMiss(err) {
 			return nil, err
 		}
-		build := exec.CommandContext(ctx, "go", "tool", "gosim", "build-tests", packagePath)
+		build := newCommand(ctx, "go", "tool", "gosim", "build-tests", packagePath)
 		build.Dir = workspace.Root
 		build.Env = repoEnvironment()
 		var output limitedTestLog
@@ -63,7 +62,7 @@ func prepareRepoWorker(ctx context.Context, workspace *repoWorkspace, packagePat
 }
 
 func (w *repoWorker) lookup(ctx context.Context) error {
-	lookup := exec.CommandContext(ctx, "go", "tool", "gosim", "lookup-test", w.Package)
+	lookup := newCommand(ctx, "go", "tool", "gosim", "lookup-test", w.Package)
 	lookup.Dir = w.ModuleDir
 	lookup.Env = repoEnvironment()
 	var output, diagnostics limitedTestLog
@@ -119,7 +118,7 @@ func (w *repoWorker) runTest(ctx context.Context, name string, seed int64, extra
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, w.Binary, "-metatest")
+	cmd := newCommand(runCtx, w.Binary, "-metatest")
 	cmd.Dir = w.PackageDir
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

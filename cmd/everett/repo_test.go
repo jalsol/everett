@@ -88,3 +88,29 @@ func TestFuzzMixedSelectorsAndFlagPlacement(t *testing.T) {
 		}
 	}
 }
+
+func TestRepositoryFuzzUsesIndependentDefaultBudgets(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/empty\n\ngo 1.26.12\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "empty.go"), []byte("package empty\n\nvar Value = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	if repositoryDefaultRuns <= defaultRuns || repositoryDefaultWall <= defaultWall {
+		t.Fatal("repository defaults must be larger than named-test defaults")
+	}
+	for _, test := range []struct {
+		args []string
+		want int
+	}{
+		{args: []string{"fuzz", "./..."}, want: repositoryDefaultRuns},
+		{args: []string{"fuzz", "./...", "--runs", "7"}, want: 7},
+	} {
+		summary, _ := dispatch(test.args)
+		if summary.Repository == nil || summary.Repository.Budget != test.want {
+			t.Fatalf("%v: budget = %+v, want %d", test.args, summary.Repository, test.want)
+		}
+	}
+}

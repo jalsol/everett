@@ -131,6 +131,39 @@ func TestClassifyRepoComponentAndTestOrigins(t *testing.T) {
 	}
 }
 
+func TestClassifyRepoTestAttemptIgnoresDiagnosticsFromPassingTests(t *testing.T) {
+	target := RepoTarget{
+		Origin: RepoTest, Package: "example.com/plain", Name: "TestOkay",
+		ID: "test|example.com/plain|TestOkay",
+	}
+	caseData := RepoCaseData{Kind: "test", Seed: 1, Test: "TestOkay"}
+	for _, text := range []string{
+		"panic: example",
+		"fatal error: example",
+		"fatal error: all goroutines are asleep - deadlock!",
+	} {
+		result := classifyRepoAttempt(target, caseData, repoRunOutcome{Log: []byte(text + "\n")}, nil, nil)
+		if result.Status != "completed" || len(result.Failures) != 0 {
+			t.Fatalf("passing test log %q became a finding: %+v", text, result)
+		}
+	}
+}
+
+func TestClassifyRepoHTTPIgnoresDiagnosticsFromCompletedRuns(t *testing.T) {
+	target := RepoTarget{
+		Origin: RepoApplication, Package: "example.com/app", Name: "main",
+		ID: "application|example.com/app|main",
+	}
+	caseData := RepoCaseData{Kind: "http", Seed: 1, HTTP: &RepoHTTPCase{}}
+	result := classifyRepoAttempt(target, caseData, repoRunOutcome{Stderr: "panic: example\n"}, &RepoWorkerResponse{
+		Version: repoWorkerProtocol, Kind: "http", Seed: 1,
+		HTTP: &RepoHTTPResult{Startup: "ready", Requests: []RepoRequestResult{{Method: "GET", Path: "/x", Status: 200}}},
+	}, nil)
+	if result.Status != "completed" || len(result.Failures) != 0 {
+		t.Fatalf("completed application run log became a finding: %+v", result)
+	}
+}
+
 func TestRepoRuntimeDiagnosticIgnoresRecoveredHTTPPanic(t *testing.T) {
 	text := "http: panic serving 10.0.0.1:1234: boom\npanic({0x123?, 0x456?})\n"
 	if class, _, _, ok := repoRuntimeDiagnostic(text); ok {

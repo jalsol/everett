@@ -15,7 +15,6 @@ import (
 	"go/token"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -98,7 +97,7 @@ func prepareProgramWorker(ctx context.Context, target ProjectTest) (*programWork
 	if target.Package == "" {
 		target.Package = "."
 	}
-	list := exec.CommandContext(ctx, "go", "list", "-json", "--", target.Package)
+	list := newCommand(ctx, "go", "list", "-json", "--", target.Package)
 	var listErrors limitedTestLog
 	list.Stderr = &listErrors
 	data, err := list.Output()
@@ -128,7 +127,7 @@ func prepareProgramWorker(ctx context.Context, target ProjectTest) (*programWork
 		if !isGosimCacheMiss(err) {
 			return nil, err
 		}
-		build := exec.CommandContext(ctx, "go", "tool", "gosim", "build-tests", target.Package)
+		build := newCommand(ctx, "go", "tool", "gosim", "build-tests", target.Package)
 		build.Dir = worker.ModuleDir
 		var output limitedTestLog
 		build.Stdout, build.Stderr = &output, &output
@@ -227,7 +226,7 @@ func findTestFunction(packageDir, name string) error {
 }
 
 func (w *programWorker) lookupTest(ctx context.Context) error {
-	lookup := exec.CommandContext(ctx, "go", "tool", "gosim", "lookup-test", w.Target.Package)
+	lookup := newCommand(ctx, "go", "tool", "gosim", "lookup-test", w.Target.Package)
 	lookup.Dir = w.ModuleDir
 	var output, diagnostics limitedTestLog
 	lookup.Stdout, lookup.Stderr = &output, &diagnostics

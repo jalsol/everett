@@ -94,7 +94,9 @@ func classifyRepoAttempt(target RepoTarget, caseData RepoCaseData, outcome repoR
 		}
 	}
 	if response == nil {
-		if class, signature, detail, ok := repoRuntimeDiagnostic(outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err); ok {
+		if class, signature, detail, ok := repoRuntimeDiagnostic(
+			outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err); ok &&
+			(outcome.Failed || outcome.WorkerLost || outcome.ProcessError != "" || outcome.Err != "") {
 			result.Status = "completed"
 			result.Failures = append(result.Failures, repoFailure{
 				Origin: target.Origin, Target: target.ID, Class: class, Signature: signature, Detail: detail,
@@ -136,28 +138,25 @@ func classifyRepoAttempt(target RepoTarget, caseData RepoCaseData, outcome repoR
 
 func classifyRepoTestAttempt(result repoAttemptResult) repoAttemptResult {
 	outcome := result.Outcome
-	text := outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err
-	if class, signature, detail, ok := repoRuntimeDiagnostic(text); ok {
-		result.Status = "completed"
-		result.Failures = append(result.Failures, repoFailure{
-			Origin: RepoTest, Target: result.Target.ID, Class: class, Signature: signature, Detail: detail,
-		})
-		return result
-	}
-	if outcome.WorkerLost || outcome.ProcessError != "" {
-		if !outcome.Failed {
-			result.Status = "incomplete"
-			result.Reason = "unexplained worker loss: " + outcome.ProcessError
+	if outcome.Failed {
+		if class, signature, detail, ok := repoRuntimeDiagnostic(outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err); ok {
+			result.Status = "completed"
+			result.Failures = append(result.Failures, repoFailure{
+				Origin: RepoTest, Target: result.Target.ID, Class: class, Signature: signature, Detail: detail,
+			})
 			return result
 		}
-	}
-	if outcome.Failed {
 		result.Status = "completed"
 		signature := repoTestFailureSignature(outcome.Log, result.Target.Name, outcome.Err)
 		result.Failures = append(result.Failures, repoFailure{
 			Origin: RepoTest, Target: result.Target.ID, Class: "test-failure",
 			Signature: signature, Detail: signature,
 		})
+		return result
+	}
+	if outcome.WorkerLost || outcome.ProcessError != "" {
+		result.Status = "incomplete"
+		result.Reason = "unexplained worker loss: " + outcome.ProcessError
 		return result
 	}
 	if outcome.Err != "" {
@@ -229,7 +228,9 @@ func classifyRepoHTTP(result repoAttemptResult) repoAttemptResult {
 		})
 	}
 	if len(result.Failures) == 0 {
-		if class, signature, detail, ok := repoRuntimeDiagnostic(result.Outcome.Stderr + "\n" + string(result.Outcome.Log) + "\n" + result.Outcome.Err); ok {
+		if class, signature, detail, ok := repoRuntimeDiagnostic(
+			result.Outcome.Stderr + "\n" + string(result.Outcome.Log) + "\n" + result.Outcome.Err); ok &&
+			(result.Outcome.Failed || result.Outcome.WorkerLost || result.Outcome.ProcessError != "" || result.Outcome.Err != "") {
 			result.Failures = append(result.Failures, repoFailure{
 				Origin: RepoApplication, Target: result.Target.ID, Class: class, Signature: signature, Detail: detail,
 			})

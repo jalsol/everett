@@ -19,9 +19,9 @@ type repoEdit struct {
 	text  string
 }
 
-func instrumentRepoPackage(packageDir string, pkg RepoPackage) error {
+func instrumentRepoPackage(packageDir string, pkg RepoPackage, routesOnly bool) error {
 	for _, name := range pkg.GoFiles {
-		if err := instrumentRepoFile(filepath.Join(packageDir, name)); err != nil {
+		if err := instrumentRepoFileMode(filepath.Join(packageDir, name), routesOnly); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}
@@ -29,6 +29,10 @@ func instrumentRepoPackage(packageDir string, pkg RepoPackage) error {
 }
 
 func instrumentRepoFile(path string) error {
+	return instrumentRepoFileMode(path, false)
+}
+
+func instrumentRepoFileMode(path string, routesOnly bool) error {
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -61,7 +65,7 @@ func instrumentRepoFile(path string) error {
 	}
 	offset := func(position token.Pos) int { return fset.Position(position).Offset }
 	var edits []repoEdit
-	var logAlias, osAlias string
+	var httpAlias, logAlias, netAlias, osAlias string
 	ast.Inspect(file, func(node ast.Node) bool {
 		call, ok := node.(*ast.CallExpr)
 		if !ok {
@@ -94,6 +98,9 @@ func instrumentRepoFile(path string) error {
 			})
 			return true
 		}
+		if routesOnly {
+			return true
+		}
 		switch selector.Sel.Name {
 		case "Exit":
 			ident, ok := selector.X.(*ast.Ident)
@@ -117,6 +124,7 @@ func instrumentRepoFile(path string) error {
 			}
 		case "ListenAndServe":
 			if ident, ok := selector.X.(*ast.Ident); ok && imports[ident.Name] == "net/http" {
+				httpAlias = ident.Name
 				start, end := offset(call.Fun.Pos()), offset(call.Fun.End())
 				if start >= 0 && end >= start && end <= len(source) {
 					edits = append(edits, repoEdit{start: start, end: end, text: "everettRepoListenAndServe"})
@@ -136,6 +144,7 @@ func instrumentRepoFile(path string) error {
 			if !ok || imports[ident.Name] != "net" {
 				return true
 			}
+			netAlias = ident.Name
 			start, end := offset(call.Fun.Pos()), offset(call.Fun.End())
 			if start >= 0 && end >= start && end <= len(source) {
 				edits = append(edits, repoEdit{start: start, end: end, text: "everettRepoNetListen"})
@@ -170,6 +179,12 @@ func instrumentRepoFile(path string) error {
 	}
 	if osAlias != "" {
 		source = append(source, []byte("\nvar _ = "+osAlias+".Exit\n")...)
+	}
+	if httpAlias != "" {
+		source = append(source, []byte("\nvar _ = "+httpAlias+".ListenAndServe\n")...)
+	}
+	if netAlias != "" {
+		source = append(source, []byte("\nvar _ = "+netAlias+".Listen\n")...)
 	}
 	info, err := os.Stat(path)
 	if err != nil {

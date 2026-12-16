@@ -109,6 +109,11 @@ Fuzz the same repository with one command:
 everett fuzz ./... --runs 20 --wall 2m --format text
 ```
 
+Repository mode defaults to 100 runs and a 5 minute exploration budget.
+Workspace copying, module preparation and worker builds have their own
+preparation limit, are reported separately on stderr and do not consume the
+exploration wall budget.
+
 Repository fuzzing copies the module into a disposable workspace, pins GoSim
 v0.9.2 and generates a same-package harness there. The original checkout is not
 edited, and the copy is removed when the campaign finishes or is cancelled.
@@ -121,13 +126,17 @@ tests and direct function calls:
 
 - **Applications**: compatible main packages register literal method and path
   patterns with `Handle` or `HandleFunc` on the default or an explicit
-  `http.ServeMux`, then start with `http.ListenAndServe`,
+  `http.ServeMux` in the executable or in imported module packages covered by
+  the repository pattern, then
+  start with `http.ListenAndServe`,
   `(*http.Server).ListenAndServe`, or `net.Listen("tcp", address)` followed by
   `http.Serve`/`Server.Serve`. The generated client sends method-correct
   requests through the simulated listener. Loopback and port `0` bindings are
   mapped to simulated listeners. TLS, framework routers and dynamic route
   patterns are outside this adapter; an undiscoverable route is reported as a
-  gap.
+  gap. Registrations in imported packages are wrapped through a generated
+  shared event sink, so handler entries and panics there are attributed to the
+  application too.
 - **Ordinary tests**: top-level `TestXxx(*testing.T)` functions run through
   GoSim's test runner with the campaign seeds. They need no `scenario` import,
   and cleanup and `t.Skip` behavior are preserved.

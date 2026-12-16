@@ -18,6 +18,13 @@ import (
 	"github.com/jalsol/everett/internal/testprotocol"
 )
 
+const (
+	defaultRuns           = 5
+	defaultWall           = 5 * time.Second
+	repositoryDefaultRuns = 100
+	repositoryDefaultWall = 5 * time.Minute
+)
+
 func main() {
 	summary, format := dispatch(os.Args[1:])
 	var err error
@@ -64,8 +71,8 @@ func dispatch(args []string) (replay.Summary, string) {
 		})
 		policy := flags.String("policy", "guided", "uniform or guided parent selection")
 		flags.StringVar(&program.Output, "output", ".gosim/findings", "directory for retained evidence")
-		flags.IntVar(&program.Runs, "runs", 5, "maximum worker runs")
-		flags.DurationVar(&program.WallTime, "wall", 5*time.Second, "maximum campaign time")
+		flags.IntVar(&program.Runs, "runs", defaultRuns, "maximum worker runs")
+		flags.DurationVar(&program.WallTime, "wall", defaultWall, "maximum campaign time")
 		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and fresh input seed")
 		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "base input decision seed (default campaign seed)")
 		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
@@ -88,6 +95,16 @@ func dispatch(args []string) (replay.Summary, string) {
 		}
 		if pattern != "" && *pkg != "" {
 			return invalid(errors.New("fuzz accepts a package pattern without --package; use --package with --test for a named workload"))
+		}
+		if pattern != "" {
+			explicit := make(map[string]bool)
+			flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
+			if !explicit["runs"] {
+				program.Runs = repositoryDefaultRuns
+			}
+			if !explicit["wall"] {
+				program.WallTime = repositoryDefaultWall
+			}
 		}
 		if program.Runs <= 0 || program.WallTime <= 0 {
 			return invalid(errors.New("fuzz requires positive --runs and --wall limits"))
@@ -126,6 +143,7 @@ func dispatch(args []string) (replay.Summary, string) {
 			request.Repository = &replay.RepositoryRequest{
 				Pattern: pattern, Runs: program.Runs, WallTime: program.WallTime,
 				Seeds: seeds, CampaignSeed: program.CampaignSeed, Output: output, Policy: selectedPolicy,
+				Progress: os.Stderr,
 			}
 		} else {
 			program.Project = replay.ProjectTest{Package: *pkg, Name: *test}

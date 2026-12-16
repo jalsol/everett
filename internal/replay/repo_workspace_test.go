@@ -111,6 +111,68 @@ func TestPrepareRepoWorkspaceRejectsEscapingLinks(t *testing.T) {
 	}
 }
 
+func TestPrepareRepoWorkspaceInstrumentsImportedRoutePackages(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "go.mod"), "module example.com/layout\n\ngo 1.26.12\n")
+	write(filepath.Join(root, "main.go"), `package main
+
+import (
+	"net/http"
+
+	"example.com/layout/routes"
+)
+
+func main() {
+	routes.Register()
+	http.ListenAndServe(":8080", nil)
+}
+`)
+	write(filepath.Join(root, "routes", "routes.go"), `package routes
+
+import "net/http"
+
+func Register() {
+	http.HandleFunc("GET /ok", func(w http.ResponseWriter, r *http.Request) {})
+}
+`)
+	t.Chdir(root)
+	inventory, err := DiscoverRepository(context.Background(), "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := prepareRepoWorkspace(context.Background(), inventory, inventory.Targets, filepath.Join(root, ".gosim", "findings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.close()
+	source, err := os.ReadFile(filepath.Join(workspace.Root, "routes", "routes.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(source), `everettRepoWrapFunc("GET /ok"`) {
+		t.Fatalf("imported route was not instrumented:\n%s", source)
+	}
+	instrumentation, err := os.ReadFile(filepath.Join(workspace.Root, "routes", "everett_repo_instrument.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(instrumentation), `everettrepo "example.com/layout/internal/everettrepo"`) {
+		t.Fatalf("route package does not share the event sink:\n%s", instrumentation)
+	}
+	if _, err := os.Stat(filepath.Join(workspace.Root, "internal", "everettrepo", "everett_repo.go")); err != nil {
+		t.Fatalf("shared repository runtime is missing: %v", err)
+	}
+}
+
 func TestRepoRewriteModuleRejectsLocalReplacement(t *testing.T) {
 	root := t.TempDir()
 	data := "module example.com/local\n\ngo 1.26.12\n\nrequire github.com/neria-cloud/gosim v0.9.2\n\nreplace example.com/dep => ../dep\n"

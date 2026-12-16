@@ -13,7 +13,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -90,18 +89,42 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 	}
 	packagesWithTargets := make(map[string][]RepoTarget)
 	appPackages := make(map[string]bool)
+	routePackages := make(map[string]bool)
 	for _, target := range targets {
 		packagesWithTargets[target.Package] = append(packagesWithTargets[target.Package], target)
 		if target.Origin == RepoApplication {
 			appPackages[target.Package] = true
+			for _, route := range target.Routes {
+				packagePath := route.Package
+				if packagePath == "" {
+					packagePath = target.Package
+				}
+				if packagePath != target.Package {
+					routePackages[packagePath] = true
+				}
+			}
 		}
 	}
-	packagePaths := make([]string, 0, len(packagesWithTargets))
+	packageSet := make(map[string]bool, len(packagesWithTargets)+len(routePackages))
 	for packagePath := range packagesWithTargets {
+		packageSet[packagePath] = true
+	}
+	for packagePath := range routePackages {
+		packageSet[packagePath] = true
+	}
+	packagePaths := make([]string, 0, len(packageSet))
+	for packagePath := range packageSet {
 		packagePaths = append(packagePaths, packagePath)
 	}
 	sort.Strings(packagePaths)
 	hasApp := len(appPackages) > 0
+	runtimeImport := ""
+	if hasApp || len(routePackages) > 0 {
+		runtimeImport = inventory.ModulePath + "/internal/everettrepo"
+		if err := writeRepoFile(filepath.Join(root, "internal", "everettrepo", "everett_repo.go"), []byte(repoRuntime())); err != nil {
+			return nil, err
+		}
+	}
 	for _, packagePath := range packagePaths {
 		pkg, exists := workspace.Packages[packagePath]
 		if !exists {
@@ -118,16 +141,24 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 			}
 		}
 		if appPackages[packagePath] {
-			if err := instrumentRepoPackage(packageDir, pkg); err != nil {
+			if err := instrumentRepoPackage(packageDir, pkg, false); err != nil {
 				return nil, fmt.Errorf("instrument package %s: %w", packagePath, err)
 			}
-			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_instrument.go"), []byte(repoAppInstrumentation(pkg.Name))); err != nil {
+			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_instrument.go"), []byte(repoAppInstrumentation(pkg.Name, runtimeImport))); err != nil {
 				return nil, err
 			}
 			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_harness_test.go"), []byte(repoAppHarness(pkg.Name, packagePath, components))); err != nil {
 				return nil, err
 			}
 			continue
+		}
+		if routePackages[packagePath] {
+			if err := instrumentRepoPackage(packageDir, pkg, true); err != nil {
+				return nil, fmt.Errorf("instrument package %s: %w", packagePath, err)
+			}
+			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_instrument.go"), []byte(repoRouteInstrumentation(pkg.Name, runtimeImport))); err != nil {
+				return nil, err
+			}
 		}
 		if len(components) > 0 {
 			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_harness_test.go"), []byte(repoComponentHarness(pkg.Name, packagePath, components))); err != nil {
@@ -417,7 +448,7 @@ func repoFeatures(path string, application bool) ([]string, error) {
 }
 
 func repoRunTidy(ctx context.Context, root string) error {
-	command := exec.CommandContext(ctx, "go", "mod", "tidy", "-e")
+	command := newCommand(ctx, "go", "mod", "tidy", "-e")
 	command.Dir = root
 	command.Env = repoEnvironment()
 	var output limitedTestLog

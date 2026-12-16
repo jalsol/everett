@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"time"
 
 	"github.com/jalsol/everett/internal/testprotocol"
@@ -59,7 +58,7 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	}
 	runCtx, cancel := context.WithTimeout(ctx, programRunWallLimit)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, w.Binary, "-metatest")
+	cmd := newCommand(runCtx, w.Binary, "-metatest")
 	cmd.Dir = w.PackageDir
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

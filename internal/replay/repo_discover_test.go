@@ -183,3 +183,77 @@ func TestDiscoverRepositoryReportsBrokenPackages(t *testing.T) {
 		t.Fatal("broken package produced no gap")
 	}
 }
+
+func TestDiscoverRepositoryFindsRoutesInImportedPackages(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, "go.mod"), "module example.com/layout\n\ngo 1.26.12\n")
+	write(filepath.Join(root, "main.go"), `package main
+
+import (
+	"net/http"
+
+	"example.com/layout/routes"
+)
+
+func main() {
+	routes.Register()
+	http.ListenAndServe(":8080", nil)
+}
+`)
+	write(filepath.Join(root, "routes", "routes.go"), `package routes
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+type input struct {
+	Name string `+"`json:\"name\"`"+`
+}
+
+func Register() {
+	http.HandleFunc("POST /ok", func(w http.ResponseWriter, r *http.Request) {
+		var value input
+		json.NewDecoder(r.Body).Decode(&value)
+		_ = r.URL.Query().Get("q")
+	})
+}
+`)
+	t.Chdir(root)
+	inventory, err := DiscoverRepository(context.Background(), "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var apps int
+	for _, target := range inventory.Targets {
+		if target.Origin != "application" {
+			continue
+		}
+		apps++
+		if len(target.Routes) != 1 {
+			t.Fatalf("routes: %+v", target.Routes)
+		}
+		route := target.Routes[0]
+		if route.Pattern != "POST /ok" || route.Package != "example.com/layout/routes" {
+			t.Fatalf("cross-package route: %+v", route)
+		}
+		if len(target.QueryKeys) != 1 || target.QueryKeys[0] != "q" {
+			t.Fatalf("query keys: %+v", target.QueryKeys)
+		}
+		if len(target.BodyFields) != 1 || target.BodyFields[0].Name != "name" {
+			t.Fatalf("body fields: %+v", target.BodyFields)
+		}
+	}
+	if apps != 1 {
+		t.Fatalf("application targets = %d, inventory: %+v", apps, inventory)
+	}
+}

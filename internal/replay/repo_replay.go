@@ -159,9 +159,13 @@ func repoReplayReport(repo *RepoArtifact, target RepoTarget, attempt repoAttempt
 		target: target, routes: make(map[string]*RepoRouteReport),
 	}
 	for _, route := range target.Routes {
+		packagePath := route.Package
+		if packagePath == "" {
+			packagePath = target.Package
+		}
 		state.routes[route.Pattern] = &RepoRouteReport{
 			Route: route.Pattern, Method: route.Method, Path: route.Path,
-			Package: target.Package, Target: target.ID,
+			Package: packagePath, Target: target.ID,
 		}
 	}
 	// Reuse the campaign's route accounting for the single replay attempt.

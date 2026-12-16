@@ -67,7 +67,10 @@ Applications need a supported listener startup pattern:
 `http.ListenAndServe`, `(*http.Server).ListenAndServe`, or
 `net.Listen("tcp", address)` followed by `http.Serve`/`Server.Serve`. Literal
 `Handle`/`HandleFunc` patterns on the default or an explicit `http.ServeMux`
-seed traffic. Loopback and port `0` bindings are mapped to simulated listeners.
+seed traffic, including registrations in imported module packages covered by
+the repository pattern; those packages are instrumented through a generated
+shared event sink. Loopback and port `0` bindings are mapped to simulated
+listeners.
 TLS, framework routers and dynamic route patterns are not discovered and are
 reported as gaps. Ordinary tests run with seeded GoSim scheduling and keep
 cleanup and skip behavior. Direct calls cover scalar, string, byte slice,
@@ -132,8 +135,8 @@ Use the command's exit status. Save the JSON report and `.gosim/findings/`.
 | `--test` |  | Select one top-level Go test registered with `scenario.RunWorkload`. |
 | `--package` | `.` | Select the package containing the test. |
 | `--seeds` | `1` | Simulation seeds or ranges separated by commas, such as `1-5,9`. |
-| `--runs` | `5` | Cap worker runs. |
-| `--wall` | `5s` | Cap campaign wall time. |
+| `--runs` | `5` (`100` in repository mode) | Cap worker runs. |
+| `--wall` | `5s` (`5m` in repository mode) | Cap campaign wall time. |
 | `--campaign-seed` | `1` | Seed host search choices and, by default, fresh input candidates. |
 | `--input-seed` | `0` | Base independent input-decision seed for fresh candidates. |
 | `--policy` | `guided` | Use `guided` or `uniform` parent selection. |
@@ -145,7 +148,10 @@ The worker module must declare GoSim's tool dependency and configuration.
 A positional package pattern such as `./...` switches `fuzz` to repository
 mode. `--test` and a package pattern are mutually exclusive; `--package`
 belongs to the named-test mode. In repository mode `--runs` and `--wall` cover
-workspace preparation and the whole campaign, including confirmation reruns.
+exploration, including confirmation reruns. Workspace preparation, module
+edits and generated worker builds are bounded separately, reported on stderr
+while they run and in the timing line afterwards, and do not consume the
+exploration wall budget.
 `everett discover ./...` previews the same targets without building or running
 them.
 

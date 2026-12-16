@@ -14,7 +14,6 @@ import (
 	"go/token"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -38,11 +37,12 @@ type repoListPackage struct {
 }
 
 type repoParsedFile struct {
-	path    string
-	rel     string
-	file    *ast.File
-	imports map[string]string
-	fset    *token.FileSet
+	path        string
+	rel         string
+	packagePath string
+	file        *ast.File
+	imports     map[string]string
+	fset        *token.FileSet
 }
 
 type repoTypeDecl struct {
@@ -51,6 +51,57 @@ type repoTypeDecl struct {
 
 type repoTypeResolver struct {
 	decls map[string]repoTypeDecl
+}
+
+type repoDiscoveryPackage struct {
+	pkg         RepoPackage
+	sourceFiles []repoParsedFile
+	queryKeys   []string
+	bodyFields  []RepoField
+	hasMain     bool
+}
+
+func decodeRepoList(reader io.Reader) ([]repoListPackage, error) {
+	decoder := json.NewDecoder(reader)
+	var listed []repoListPackage
+	for {
+		var pkg repoListPackage
+		err := decoder.Decode(&pkg)
+		if errors.Is(err, io.EOF) {
+			return listed, nil
+		}
+		if err != nil {
+			return listed, err
+		}
+		listed = append(listed, pkg)
+	}
+}
+
+func repoReachablePackages(root string, packages map[string]*repoDiscoveryPackage) map[string]bool {
+	reachable := map[string]bool{root: true}
+	queue := []string{root}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		info := packages[current]
+		if info == nil {
+			continue
+		}
+		for _, file := range info.sourceFiles {
+			for _, spec := range file.file.Imports {
+				path, err := strconv.Unquote(spec.Path.Value)
+				if err != nil || reachable[path] {
+					continue
+				}
+				if _, ok := packages[path]; !ok {
+					continue
+				}
+				reachable[path] = true
+				queue = append(queue, path)
+			}
+		}
+	}
+	return reachable
 }
 
 // DiscoverRepository lists one module and classifies its runnable targets without
@@ -69,27 +120,29 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 	if strings.TrimSpace(pattern) == "" {
 		return inventory, errors.New("discover requires a Go package pattern")
 	}
-	cmd := exec.CommandContext(ctx, "go", "list", "-e", "-json", "-mod=readonly", "--", pattern)
+	cmd := newCommand(ctx, "go", "list", "-e", "-json", "-mod=readonly", "--", pattern)
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	var stdout, stderr limitedTestLog
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	runErr := cmd.Run()
-	decoder := json.NewDecoder(bytes.NewReader([]byte(stdout.String())))
-	var listed []repoListPackage
-	var decodeErr error
-	for {
-		var pkg repoListPackage
-		err := decoder.Decode(&pkg)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			decodeErr = err
-			break
-		}
-		listed = append(listed, pkg)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return inventory, err
+	}
+	var stderr limitedTestLog
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return inventory, fmt.Errorf("resolve package pattern %q: %w", pattern, err)
+	}
+	listed, decodeErr := decodeRepoList(stdout)
+	if decodeErr != nil {
+		_, _ = io.Copy(io.Discard, stdout)
+	}
+	runErr := cmd.Wait()
+	if ctx.Err() != nil {
+		return inventory, ctx.Err()
+	}
+	if decodeErr != nil {
+		return inventory, fmt.Errorf("decode package listing for %q: %w", pattern, decodeErr)
 	}
 	if len(listed) == 0 {
 		if runErr != nil {
@@ -98,9 +151,6 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 				message = runErr.Error()
 			}
 			return inventory, fmt.Errorf("resolve package pattern %q: %s", pattern, message)
-		}
-		if decodeErr != nil {
-			return inventory, fmt.Errorf("decode package listing for %q: %w", pattern, decodeErr)
 		}
 		return inventory, fmt.Errorf("package pattern %q matched no Go packages", pattern)
 	}
@@ -118,7 +168,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 	if modulePath == "" {
 		return inventory, fmt.Errorf("package pattern %q matched no package inside a Go module", pattern)
 	}
-	moduleDir, err := filepath.Abs(moduleDir)
+	moduleDir, err = filepath.Abs(moduleDir)
 	if err != nil {
 		return inventory, err
 	}
@@ -136,6 +186,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 		inventory.Gaps = append(inventory.Gaps, gap)
 	}
 	fset := token.NewFileSet()
+	var listedPackages []repoDiscoveryPackage
 	for _, pkg := range listed {
 		if pkg.Standard || pkg.Module == nil {
 			continue
@@ -203,31 +254,6 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 					hasMain = true
 				}
 			}
-		}
-		if pkg.Name == "main" && hasMain {
-			routes, routeGaps := discoverRepoRoutes(sourceFiles, moduleDir)
-			for _, gap := range routeGaps {
-				gap.Package = pkg.ImportPath
-				addGap(gap)
-			}
-			listener, listenerGaps := discoverRepoListener(sourceFiles, moduleDir)
-			for _, gap := range listenerGaps {
-				gap.Package = pkg.ImportPath
-				addGap(gap)
-			}
-			target := RepoTarget{
-				Origin: RepoApplication, Package: pkg.ImportPath, Name: "main",
-				ID:     repoClassifyID(RepoApplication, pkg.ImportPath, "main"),
-				Routes: routes, QueryKeys: queryKeys, BodyFields: bodyFields,
-			}
-			if listener.Supported || listener.Kind != "" {
-				listenerCopy := listener
-				target.Listener = &listenerCopy
-			}
-			if !listener.Supported {
-				addGap(RepoGap{Origin: RepoApplication, Package: pkg.ImportPath, Target: target.ID, Reason: "no supported standard Go HTTP listener startup pattern"})
-			}
-			inventory.Targets = append(inventory.Targets, target)
 		}
 		for _, file := range sourceFiles {
 			for _, declaration := range file.file.Decls {
@@ -322,6 +348,55 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 				})
 			}
 		}
+		listedPackages = append(listedPackages, repoDiscoveryPackage{
+			pkg: record, sourceFiles: sourceFiles, queryKeys: queryKeys,
+			bodyFields: bodyFields, hasMain: hasMain,
+		})
+	}
+	byPath := make(map[string]*repoDiscoveryPackage, len(listedPackages))
+	for index := range listedPackages {
+		byPath[listedPackages[index].pkg.ImportPath] = &listedPackages[index]
+	}
+	for _, app := range listedPackages {
+		if app.pkg.Name != "main" || !app.hasMain {
+			continue
+		}
+		reachablePaths := make([]string, 0)
+		for path := range repoReachablePackages(app.pkg.ImportPath, byPath) {
+			reachablePaths = append(reachablePaths, path)
+		}
+		sort.Strings(reachablePaths)
+		var routeFiles []repoParsedFile
+		var queryKeys []string
+		var bodyFields []RepoField
+		for _, path := range reachablePaths {
+			info := byPath[path]
+			routeFiles = append(routeFiles, info.sourceFiles...)
+			queryKeys = append(queryKeys, info.queryKeys...)
+			bodyFields = append(bodyFields, info.bodyFields...)
+		}
+		routes, routeGaps := discoverRepoRoutes(routeFiles, moduleDir)
+		for _, gap := range routeGaps {
+			addGap(gap)
+		}
+		listener, listenerGaps := discoverRepoListener(app.sourceFiles, moduleDir)
+		for _, gap := range listenerGaps {
+			gap.Package = app.pkg.ImportPath
+			addGap(gap)
+		}
+		target := RepoTarget{
+			Origin: RepoApplication, Package: app.pkg.ImportPath, Name: "main",
+			ID:     repoClassifyID(RepoApplication, app.pkg.ImportPath, "main"),
+			Routes: routes, QueryKeys: queryKeys, BodyFields: mergeRepoFields(bodyFields),
+		}
+		if listener.Supported || listener.Kind != "" {
+			listenerCopy := listener
+			target.Listener = &listenerCopy
+		}
+		if !listener.Supported {
+			addGap(RepoGap{Origin: RepoApplication, Package: app.pkg.ImportPath, Target: target.ID, Reason: "no supported standard Go HTTP listener startup pattern"})
+		}
+		inventory.Targets = append(inventory.Targets, target)
 	}
 	sort.Slice(inventory.Targets, func(i, j int) bool {
 		left, right := inventory.Targets[i], inventory.Targets[j]
@@ -417,7 +492,7 @@ func parseRepoFiles(dir, moduleDir string, names []string, fset *token.FileSet, 
 			}
 			imports[alias] = value
 		}
-		files = append(files, repoParsedFile{path: path, rel: rel, file: file, imports: imports, fset: fset})
+		files = append(files, repoParsedFile{path: path, rel: rel, packagePath: importPath, file: file, imports: imports, fset: fset})
 	}
 	return files
 }
@@ -544,7 +619,7 @@ func discoverRepoRoutes(files []repoParsedFile, moduleDir string) ([]RepoRoute, 
 			if !literal {
 				position := file.fset.Position(call.Pos())
 				gaps = append(gaps, RepoGap{
-					Origin: RepoApplication, Target: "route",
+					Origin: RepoApplication, Package: file.packagePath, Target: "route",
 					Symbol: fmt.Sprintf("%s:%d", file.rel, position.Line),
 					Reason: "unable to statically discover a dynamic ServeMux route",
 				})
@@ -553,7 +628,7 @@ func discoverRepoRoutes(files []repoParsedFile, moduleDir string) ([]RepoRoute, 
 			method, path, ok := repoParsePattern(pattern)
 			if !ok {
 				gaps = append(gaps, RepoGap{
-					Origin: RepoApplication, Target: "route",
+					Origin: RepoApplication, Package: file.packagePath, Target: "route",
 					Symbol: fmt.Sprintf("%s:%d", file.rel, file.fset.Position(call.Pos()).Line),
 					Reason: fmt.Sprintf("unsupported ServeMux pattern %q", pattern),
 				})
@@ -570,7 +645,7 @@ func discoverRepoRoutes(files []repoParsedFile, moduleDir string) ([]RepoRoute, 
 			}
 			routes = append(routes, RepoRoute{
 				Pattern: pattern, Method: method, Path: path, Handler: handler,
-				File: file.rel, Line: file.fset.Position(call.Pos()).Line,
+				Package: file.packagePath, File: file.rel, Line: file.fset.Position(call.Pos()).Line,
 			})
 			return true
 		})
@@ -790,6 +865,18 @@ func discoverRepoBodyFields(files []repoParsedFile, resolver *repoTypeResolver) 
 func sortRepoFields(fields []RepoField) []RepoField {
 	sort.Slice(fields, func(i, j int) bool { return fields[i].Name < fields[j].Name })
 	return fields
+}
+
+func mergeRepoFields(fields []RepoField) []RepoField {
+	merged := make(map[string]RepoField, len(fields))
+	for _, field := range fields {
+		merged[field.Name] = field
+	}
+	result := make([]RepoField, 0, len(merged))
+	for _, field := range merged {
+		result = append(result, field)
+	}
+	return sortRepoFields(result)
 }
 
 func (r *repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoType, error) {
