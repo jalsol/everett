@@ -1,0 +1,27 @@
+name: Synthetic regressions
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Replay reviewed synthetic histories
+        run: ./scripts/everett-ci.sh regression "$RUNNER_TEMP/everett-regressions"
+      - name: Retain replay reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: everett-regressions
+          path: ${{ runner.temp }}/everett-regressions/

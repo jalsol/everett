@@ -3,6 +3,8 @@
 package replay
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +34,26 @@ func TestOverlapOrderings(t *testing.T) {
 			}
 			if preserved == (faulty && first == collectB) || !verdict.Exercised || verdict.Passed != preserved {
 				t.Fatalf("faulty=%v first=%s preserved=%v verdict=%+v", faulty, first, preserved, verdict.Property)
+			}
+			if directory := os.Getenv("EVERETT_CORPUS_EXPORT"); directory != "" && first == collectB {
+				name := "overlap-clean.json"
+				if faulty {
+					name = "overlap-faulty.json"
+				}
+				repeated, err := driver.run(t, a.Scenario, a.Identity.Seed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := verifyExact(a, repeated); err != nil {
+					t.Fatal(err)
+				}
+				data, err := a.encode()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, name), append(data, '\n'), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}

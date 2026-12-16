@@ -2,7 +2,7 @@
 set -eu
 
 export GOTOOLCHAIN=go1.26.12
-go mod download
+go mod download all
 export GOPROXY=off
 go tool gosim build-tests ./internal/replay
 go build -o .gosim/everett ./cmd/everett

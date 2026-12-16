@@ -1,0 +1,27 @@
+name: Bounded synthetic discovery
+
+on:
+  schedule:
+    - cron: "23 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Explore paired synthetic seeds
+        run: ./scripts/everett-ci.sh discovery "$RUNNER_TEMP/everett-discovery"
+      - name: Retain summaries, findings, and replay artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: everett-discovery
+          path: ${{ runner.temp }}/everett-discovery/

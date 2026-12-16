@@ -56,21 +56,33 @@ func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenari
 		return Artifact{}, err
 	}
 	worker := a.worker
-	closed := make(chan struct{})
-	runCtx, cancel := context.WithTimeout(ctx, nativeLimit)
-	defer cancel()
-	stop := context.AfterFunc(runCtx, func() {
-		defer close(closed)
-		_ = worker.Close()
-	})
-	result, err := worker.Run(t, &metatesting.RunConfig{
-		Test: workerTestID, Seed: seed,
-		ExtraEnv: []string{scenarioEnv + "=" + string(data)},
-	})
-	if !stop() {
-		<-closed
+	type response struct {
+		result *metatesting.RunResult
+		err    error
+	}
+	replies := make(chan response, 1)
+	go func() {
+		result, err := workerRequest(t, worker, data, seed)
+		replies <- response{result, err}
+	}()
+
+	var result *metatesting.RunResult
+	select {
+	case reply := <-replies:
+		result, err = reply.result, reply.err
+	case <-ctx.Done():
+		// Closing MetaT mid-response closes its output pipe and can abort the
+		// process with SIGPIPE. Discard ownership now and drain within the
+		// native watchdog before reaping the worker.
 		a.worker = nil
-		return Artifact{}, fmt.Errorf("incomplete worker run: native deadline or cancellation: %w", runCtx.Err())
+		reaped := make(chan struct{})
+		go func() {
+			defer close(reaped)
+			<-replies
+			_ = worker.Close()
+		}()
+		t.Cleanup(func() { <-reaped })
+		return Artifact{}, ctx.Err()
 	}
 	if err != nil {
 		a.discard()
@@ -103,6 +115,23 @@ func (a *adapter) runContext(ctx context.Context, t *testing.T, scenario Scenari
 		Frontier: final.Frontier, Invalid: final.Invalid,
 		Records: records, Verdicts: final.Verdicts, Checksum: hex.EncodeToString(result.Checksum),
 	}}, nil
+}
+
+func workerRequest(t *testing.T, worker *metatesting.MetaT, data []byte, seed int64) (*metatesting.RunResult, error) {
+	closed := make(chan struct{})
+	watchdog := time.AfterFunc(nativeLimit, func() {
+		defer close(closed)
+		_ = worker.Close()
+	})
+	result, err := worker.Run(t, &metatesting.RunConfig{
+		Test: workerTestID, Seed: seed,
+		ExtraEnv: []string{scenarioEnv + "=" + string(data)},
+	})
+	if !watchdog.Stop() {
+		<-closed
+		return nil, fmt.Errorf("native worker deadline exceeded: %w", context.DeadlineExceeded)
+	}
+	return result, err
 }
 
 func decodeFrames(logs []byte) (terminal, []Record, error) {

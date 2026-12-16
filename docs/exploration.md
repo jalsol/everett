@@ -9,8 +9,9 @@ independently to each GoSim run.
 The run limit counts all attempted worker runs, including frontier discovery
 and unsuccessful attempts. The depth limit counts coordination decisions.
 The wall-time limit applies to the campaign loop and is also passed to its
-worker requests. The native driver starts closing the worker when a request
-reaches its deadline. Process cleanup can extend the measured elapsed time.
+worker requests. When the campaign deadline ends an in-flight request, the native driver drops
+that outcome and drains the response before closing the worker. The separate
+native watchdog bounds the drain. Worker cleanup can extend total command time.
 
 A bound leaves an explicit list of untried choices. An interrupted request
 returns its choice to that list. Exhaustion of the supported frontier is
@@ -94,9 +95,35 @@ the versioned summary and the original artifact as separate evidence.
 
 ```sh
 export GOTOOLCHAIN=go1.26.12
-go mod download
+go mod download all
 export GOPROXY=off
 go tool gosim build-tests ./internal/replay
 go build -o .gosim/everett ./cmd/everett
 .gosim/everett replay --mode regression /path/to/reviewed-synthetic-history.json
+```
+
+The change workflow replays two explicitly reviewed synthetic histories. Both
+commit B before the sync finishes. The clean fixture must retain B, and the
+fault-injected control must reproduce the violation. The separate scheduled
+and manually dispatched discovery workflow uses three paired seeds and both
+policies. It uploads the versioned report, retained finding, and exact replay
+artifact for each confirmed fault.
+
+Run either workflow job locally from the checkout root. Place reports outside
+the source tree or under the ignored `.gosim/` directory.
+
+```sh
+./scripts/everett-ci.sh regression .gosim/ci-regressions
+./scripts/everett-ci.sh discovery .gosim/ci-discovery
+```
+
+To review a replacement corpus, build the worker and export both independently
+replayed controls into a temporary directory. Review the traces and verdicts
+before updating the checked-in histories.
+[Reviewed corpus](synthetic-regressions/)
+
+```sh
+EVERETT_CORPUS_EXPORT="$(mktemp -d)"
+export EVERETT_CORPUS_EXPORT
+GOTOOLCHAIN=go1.26.12 GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/replay -run '^TestOverlapOrderings$' -v
 ```
