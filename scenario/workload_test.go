@@ -302,3 +302,26 @@ func TestFaultProfileRejectedBeforeWorkload(t *testing.T) {
 		t.Fatalf("undeclared node target: %+v, %v", response, err)
 	}
 }
+
+func TestPropertyCatalogConflictRejectedBeforeRun(t *testing.T) {
+	called := false
+	workload := Workload{
+		Properties: []Property{{ID: "p", Kind: Always}},
+		Run: func(context.Context, *WorkloadContext) error {
+			called = true
+			return nil
+		},
+	}
+	request := testprotocol.WorkloadRequest{
+		Version: testprotocol.WorkloadVersion, Test: "TestPropertyCatalogConflictRejectedBeforeRun",
+		Mode:       testprotocol.ModeSearch,
+		Properties: []testprotocol.Property{{ID: "p", Kind: "sometimes"}},
+	}
+	response, err := executeWorkloadPlatform(context.Background(), workload, request)
+	if err != nil || response.Invalid == "" || !strings.Contains(response.Invalid, "catalog") {
+		t.Fatalf("catalog conflict: %+v, %v", response, err)
+	}
+	if called {
+		t.Fatal("workload ran with a conflicting property catalog")
+	}
+}

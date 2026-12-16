@@ -168,6 +168,7 @@ func runProgramCampaign(ctx context.Context, worker *programWorker, options Prog
 			history.Error = err.Error()
 		} else if err := catalog.merge(result.Program.Properties); err != nil {
 			history.Error = err.Error()
+			report.Stop = "rejected-catalog"
 		} else {
 			history.Decisions = result.Program.Decisions
 			history.Properties = result.Program.Properties
