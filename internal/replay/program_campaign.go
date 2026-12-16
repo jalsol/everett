@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jalsol/everett/internal/testprotocol"
+	"github.com/jalsol/everett/scenario"
 )
 
 type Policy string
@@ -218,19 +219,28 @@ func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []
 			break
 		}
 		rng := rand.New(rand.NewPCG(options.CampaignSeed, uint64(runIndex+1)))
+		runInputSeed := inputSeed
 		var decisions []testprotocol.Decision
-		if len(corpus) > 0 {
+		// Without novelty evidence there is nothing to exploit, so keep
+		// sampling fresh inputs. With evidence, mutate the corpus and reserve
+		// periodic fresh samples for exploration.
+		fresh := len(corpus) == 0 || runIndex%4 == 0 || !programHasSignal(corpus)
+		if fresh {
+			if runIndex > 0 {
+				runInputSeed = inputSeed + uint64(runIndex)
+			}
+		} else {
 			parent := selectProgramParent(corpus, runIndex, rng, options.Policy)
 			decisions = mutateProgramDecisions(corpus[parent].decisions, rng)
 		}
 		seed := options.Seeds[runIndex%len(options.Seeds)]
 		seenSeeds[seed] = true
-		history := ProgramHistory{Seed: seed, InputSeed: inputSeed}
+		history := ProgramHistory{Seed: seed, InputSeed: runInputSeed}
 		result, err := run(ctx, testprotocol.WorkloadRequest{
 			Version:      testprotocol.WorkloadVersion,
 			Test:         target.Name,
 			Seed:         seed,
-			InputSeed:    inputSeed,
+			InputSeed:    runInputSeed,
 			Mode:         testprotocol.ModeSearch,
 			Properties:   catalog.properties,
 			Decisions:    decisions,
@@ -282,6 +292,15 @@ func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []
 		}
 	}
 	return report
+}
+
+func programHasSignal(corpus []programParent) bool {
+	for _, parent := range corpus {
+		if parent.score > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func selectProgramParent(corpus []programParent, runIndex int, rng *rand.Rand, policy Policy) int {
@@ -355,6 +374,11 @@ func programRunNovelty(program ProgramRun, seenCoverage, seenFaults map[string]b
 	}
 	for _, value := range program.Guidance {
 		if improvement, ok := guidanceImprovement(guidance, value); ok && improvement {
+			score++
+		}
+	}
+	for _, verdict := range program.Verdicts {
+		if verdict.Property != nil && verdict.Property.Status == scenario.Violation {
 			score++
 		}
 	}

@@ -67,7 +67,9 @@ reported as unexercised, not satisfied.
 `everett fuzz` Everett may generate the missing tail from the input seed and
 records every consumed decision. Replay uses the recorded tape strictly;
 exhausting it or consuming a different request kind makes the run incomplete
-rather than silently changing the input history.
+rather than silently changing the input history. A search campaign requests
+fresh bootstrap tapes from independent input seeds while it has no novelty
+evidence, and keeps using recorded tapes when it mutates a corpus parent.
 
 ## Fault controls
 

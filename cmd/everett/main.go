@@ -61,12 +61,12 @@ func dispatch(args []string) (replay.Summary, string) {
 				return fmt.Errorf("unknown output format %q (use json, text, or trace)", value)
 			}
 		})
-		policy := flags.String("policy", "guided", "uniform or guided")
+		policy := flags.String("policy", "guided", "uniform or guided parent selection")
 		flags.StringVar(&program.Output, "output", ".gosim/findings", "directory for retained evidence")
 		flags.IntVar(&program.Runs, "runs", 5, "maximum worker runs")
 		flags.DurationVar(&program.WallTime, "wall", 5*time.Second, "maximum campaign time")
-		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and input seed")
-		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "input decision seed (default campaign seed)")
+		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and fresh input seed")
+		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "base input decision seed (default campaign seed)")
 		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
 		if err := flags.Parse(args[1:]); err != nil {
 			return invalid(err)

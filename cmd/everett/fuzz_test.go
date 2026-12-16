@@ -140,8 +140,13 @@ func TestIncomplete(t *testing.T) {
 	violation, _ := dispatch([]string{"fuzz", "--test", "TestViolation", "--package", "./product",
 		"--seeds", "1-3", "--runs", "5", "--wall", "10s", "--format", "text",
 		"--output", filepath.Join(project, ".gosim", "violations")})
-	if violation.ExitCode != 1 || len(violation.Findings) != 1 || !violation.Findings[0].Confirmed {
+	if violation.ExitCode != 1 || len(violation.Findings) < 1 || !violation.Findings[0].Confirmed {
 		t.Fatalf("violation campaign: %+v", violation)
+	}
+	for _, finding := range violation.Findings {
+		if !finding.Confirmed {
+			t.Fatalf("unconfirmed finding: %+v", finding)
+		}
 	}
 	if len(violation.Findings[0].Replay) != 5 || violation.Findings[0].Replay[0] != "everett" ||
 		violation.Findings[0].Replay[3] != "exact" {

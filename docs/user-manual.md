@@ -92,9 +92,9 @@ everett fuzz --test TestCharge --seeds 1-3 --runs 10 --wall 30s --format text
 | `--seeds` | `1` | Simulation seeds or ranges separated by commas, such as `1-5,9`. |
 | `--runs` | `5` | Cap worker runs. |
 | `--wall` | `5s` | Cap campaign wall time. |
-| `--campaign-seed` | `1` | Seed host search choices and, by default, input decisions. |
-| `--input-seed` | `0` | Override the independent input-decision seed. |
-| `--policy` | `guided` | Use `guided` or `uniform` run selection. |
+| `--campaign-seed` | `1` | Seed host search choices and, by default, fresh input candidates. |
+| `--input-seed` | `0` | Base independent input-decision seed for fresh candidates. |
+| `--policy` | `guided` | Use `guided` or `uniform` parent selection. |
 | `--format` | `json` | Use `text` for a short report or `trace` for detailed output. |
 | `--output` | `.gosim/findings` | Choose where retained findings are stored. |
 
@@ -102,6 +102,12 @@ The worker module must declare GoSim's tool dependency and configuration.
 Everett reports a setup error naming the missing `go.mod` tool statement or
 `gosim.json` field before it executes the workload. The product package itself
 does not need Everett or GoSim imports; only the test harness calls the SDK.
+
+While a campaign has no novelty evidence, it samples fresh input candidates
+instead of mutating one starting tape. A run that reaches a new coverage point,
+improves guidance, encounters a new fault or violates a property becomes a
+corpus parent; later runs mutate it, with periodic fresh candidates for
+exploration.
 
 ### Environment faults
 

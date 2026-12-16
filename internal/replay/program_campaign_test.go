@@ -118,6 +118,62 @@ func TestProgramCampaignPrioritizesEvidence(t *testing.T) {
 	}
 }
 
+func TestProgramCampaignSamplesFreshWithoutEvidence(t *testing.T) {
+	var requests []testprotocol.WorkloadRequest
+	run := func(_ context.Context, request testprotocol.WorkloadRequest) (ProgramResult, error) {
+		requests = append(requests, request)
+		program := ProgramRun{Decisions: []testprotocol.Decision{{Kind: testprotocol.InputInt, Min: 1, Max: 9, Int: 1}}}
+		return programTestResult(request, program), nil
+	}
+	options := ProgramRequest{
+		Project:      ProjectTest{Package: "example.com/program/product", Name: "TestProgram"},
+		CampaignSeed: 5, Seeds: []int64{1}, Runs: 5, WallTime: time.Second, Policy: Guided,
+	}
+	report := runProgramCampaignWith(context.Background(), options.Project, []string{"rt"}, options, run)
+	if report.Runs != 5 || len(requests) != 5 {
+		t.Fatalf("campaign did not finish: %+v", report)
+	}
+	seenSeeds := map[uint64]bool{}
+	for i, request := range requests {
+		if len(request.Decisions) != 0 {
+			t.Fatalf("run %d reused a tape without evidence: %v", i, request.Decisions)
+		}
+		if seenSeeds[request.InputSeed] {
+			t.Fatalf("run %d reused input seed %d", i, request.InputSeed)
+		}
+		seenSeeds[request.InputSeed] = true
+	}
+}
+
+func TestProgramCampaignPropertyViolationGuidesExploration(t *testing.T) {
+	var requests []testprotocol.WorkloadRequest
+	runIndex := 0
+	run := func(_ context.Context, request testprotocol.WorkloadRequest) (ProgramResult, error) {
+		requests = append(requests, request)
+		program := ProgramRun{
+			Properties:  []testprotocol.Property{{ID: "p", Kind: "always"}},
+			Evaluations: []testprotocol.Evaluation{{Property: "p", Kind: "always", Condition: runIndex != 0}},
+			Decisions:   []testprotocol.Decision{{Kind: testprotocol.InputInt, Min: 1, Max: 9, Int: 1}},
+		}
+		if len(request.Decisions) > 0 {
+			program.Decisions = slices.Clone(request.Decisions)
+		}
+		runIndex++
+		return programTestResult(request, program), nil
+	}
+	options := ProgramRequest{
+		Project:      ProjectTest{Package: "example.com/program/product", Name: "TestProgram"},
+		CampaignSeed: 1, Seeds: []int64{1}, Runs: 3, WallTime: time.Second, Policy: Guided,
+	}
+	report := runProgramCampaignWith(context.Background(), options.Project, []string{"rt"}, options, run)
+	if report.Runs != 3 || len(requests) != 3 {
+		t.Fatalf("campaign did not finish: %+v", report)
+	}
+	if len(requests[1].Decisions) == 0 {
+		t.Fatalf("a property violation did not guide a mutation: %+v", requests)
+	}
+}
+
 func TestProgramCampaignReportsRemainingWork(t *testing.T) {
 	run := func(_ context.Context, request testprotocol.WorkloadRequest) (ProgramResult, error) {
 		program := ProgramRun{Decisions: slices.Clone(request.Decisions)}

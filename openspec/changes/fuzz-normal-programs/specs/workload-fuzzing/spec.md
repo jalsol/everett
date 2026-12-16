@@ -35,6 +35,17 @@ The fuzzer SHALL be able to generate later runs by mutating, replacing or reorde
 - **WHEN** the same input decision list is supplied to a fresh run
 - **THEN** the workload consumes the same values even if the simulation seed changes
 
+### Requirement: Evidence-guided exploration
+While a campaign has no novelty evidence, it SHALL sample fresh input tapes from independent input seeds instead of mutating one starting tape. A property violation SHALL count as novelty evidence, and a campaign with evidence SHALL continue to sample fresh candidates while it mutates corpus parents.
+
+#### Scenario: No evidence yet
+- **WHEN** a campaign has no coverage, guidance, fault or property-violation evidence
+- **THEN** it requests fresh input tapes with distinct input seeds
+
+#### Scenario: Violation guides a mutation
+- **WHEN** a run violates a declared property and the campaign has another run to spend
+- **THEN** that run's input decisions are available as a corpus parent for a later mutation
+
 ### Requirement: Guidance signals
 The SDK SHALL accept numeric, boolean and JSON guidance values with a declared direction. Everett SHALL record guidance and SHALL use it only to prioritize later runs, never as a correctness property.
 
