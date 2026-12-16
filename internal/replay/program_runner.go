@@ -161,6 +161,9 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 		FaultProfile: response.FaultProfile,
 		Faults:       response.Faults,
 	}
+	program.Verdicts = aggregateProgramVerdicts(response.Properties, []ProgramHistory{{
+		Properties: response.Properties, Evaluations: response.Evaluations,
+	}}, true)
 	program.Checksum = program.checksum()
 	identity := Identity{
 		TestID:         w.Target.Name,
