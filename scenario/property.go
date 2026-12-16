@@ -25,6 +25,7 @@ type Verdict struct {
 	Evidence        []uint64
 	Views           []View
 	Detail          string
+	Affected        []string `json:"affected,omitempty"`
 }
 
 func newVerdict(name, trigger string, observation Observation) Verdict {
@@ -145,7 +146,7 @@ func (p HistoricalCheck) Evaluate(o Observation) Verdict {
 		}
 	}
 	if len(missing) > 0 {
-		v.Status, v.Detail = Violation, fmt.Sprintf("missing durable records %v", missing)
+		v.Status, v.Detail, v.Affected = Violation, fmt.Sprintf("missing durable records %v", missing), missing
 	} else {
 		v.Status, v.Detail = Satisfied, "all pending durable records present"
 	}

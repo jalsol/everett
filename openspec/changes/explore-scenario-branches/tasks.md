@@ -16,7 +16,7 @@
 
 ## 3. Produce a regression fixture
 
-- [ ] 3.1 Confirm candidate failures by semantic comparison and two exact reruns. Verify a divergent rerun is retained as diagnostic evidence rather than a confirmed finding.
+- [x] 3.1 Confirm candidate failures by semantic comparison and two exact reruns. Verify a divergent rerun is retained as diagnostic evidence rather than a confirmed finding.
 - [ ] 3.2 Implement bounded dependency-aware history reduction. Test removal of redundant actions, a missing prerequisite, a different violation and attempt exhaustion. Check that the original and shortest verified result both survive.
 - [ ] 3.3 Implement explore, inspect and replay with versioned summaries. Verify inspect runs without a worker, exact mode rejects another build and regression mode passes on the corrected collector with its trigger exercised.
 - [ ] 3.4 Document a local demo and CI invocation and run them from a clean checkout. Check exit codes 0, 1 and 2 for the corrected, faulty and incomplete cases, including a passing novel transition.

@@ -5,7 +5,6 @@ package replay
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"testing"
 	"time"
 )
@@ -48,26 +47,12 @@ func TestPairedExplorationBenchmark(t *testing.T) {
 							t.Fatal(history.Rejection)
 						}
 						candidate := history.Artifact
-						for _, verdict := range candidate.Expected.Verdicts {
-							if !verdict.Exercised || verdict.Passed {
-								continue
-							}
+						for _, violation := range violations(candidate) {
 							detected = times[fmt.Sprint(candidate.Scenario.Decisions)]
 							start := time.Now()
-							first, err := driver.run(t, candidate.Scenario, candidate.Identity.Seed)
-							if err != nil {
-								t.Fatal(err)
-							}
-							if _, err := compareRecords(candidate.Expected.Records, first.Expected.Records); err != nil ||
-								!reflect.DeepEqual(candidate.Expected.Verdicts, first.Expected.Verdicts) {
-								t.Fatalf("discovery diverged: %v", err)
-							}
-							second, err := driver.run(t, candidate.Scenario, candidate.Identity.Seed)
-							if err != nil {
-								t.Fatal(err)
-							}
-							if err := verifyExact(first, second); err != nil {
-								t.Fatal(err)
+							finding := confirmFinding(t.Context(), run, candidate, violation)
+							if !finding.Confirmed {
+								t.Fatal(finding.Diagnostic)
 							}
 							replay += time.Since(start)
 							defects++
