@@ -18,5 +18,5 @@
 ## 3. Demonstrate the collector overlap
 
 - [x] 3.1 Create a test-only peer, batch hold outside the queue lock and independent committed-record ledger. Verify acknowledgements remove obligations only for the named batch.
-- [ ] 3.2 Run both hand-authored orderings on clean and faulty fixtures. Assert exactly one of the four combinations loses B and check the artifact identifies the violated guarantee.
+- [x] 3.2 Run both hand-authored orderings on clean and faulty fixtures. Assert exactly one of the four combinations loses B and check the artifact identifies the violated guarantee.
 - [ ] 3.3 Verify exact replay for the overlapping case and compare with a passive rerun. Record whether the failure depends on the hold and verify the full controlled history remains available.

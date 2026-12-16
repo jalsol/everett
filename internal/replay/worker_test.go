@@ -51,6 +51,25 @@ func TestCollectorWorker(t *testing.T) {
 		emit(frame{Record: &Record{Observation: &Observation{Kind: kind, Records: records}}})
 	}
 
+	var verdicts []Verdict
+	if scenario.Overlap != nil {
+		verdicts = runOverlap(t, scenario, emit)
+	} else {
+		verdicts = runOriginalCollector(t, scenario, emit, record)
+	}
+	info := rt.Info()
+	emit(frame{Terminal: &terminal{
+		Identity: Identity{
+			TestID: workerTestID, BuildDigest: info.BuildDigest, ReplayRevision: info.ReplayRevision,
+			Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
+			Features: info.Features, FixtureDigest: scenario.fixtureDigest(), Seed: info.Seed,
+		},
+		Verdicts: verdicts,
+	}})
+}
+
+func runOriginalCollector(t *testing.T, scenario Scenario, emit func(frame), record func(string, []string)) []Verdict {
+	t.Helper()
 	c := collector{pending: []string{scenario.Fixture.BatchRecord}}
 	batch := slices.Clone(c.pending)
 	record("batch-prepared", c.pending)
@@ -73,13 +92,5 @@ func TestCollectorWorker(t *testing.T) {
 		c.complete(batch, decision, record)
 	}
 	record("final", c.pending)
-	info := rt.Info()
-	emit(frame{Terminal: &terminal{
-		Identity: Identity{
-			TestID: workerTestID, BuildDigest: info.BuildDigest, ReplayRevision: info.ReplayRevision,
-			Toolchain: info.Toolchain, Target: info.SimulationOS + "/" + info.SimulationArch,
-			Features: info.Features, FixtureDigest: scenario.Fixture.digest(), Seed: info.Seed,
-		},
-		Verdicts: []Verdict{{Name: preservationCheck, Exercised: true, Passed: slices.Contains(c.pending, scenario.Fixture.NewRecord)}},
-	}})
+	return []Verdict{{Name: preservationCheck, Exercised: true, Passed: slices.Contains(c.pending, scenario.Fixture.NewRecord)}}
 }

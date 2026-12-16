@@ -70,11 +70,15 @@ func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, er
 	identity := final.Identity
 	if identity.TestID != workerTestID || identity.BuildDigest != result.BuildDigest ||
 		identity.ReplayRevision != result.ReplayRevision || identity.Seed != seed ||
-		identity.FixtureDigest != scenario.Fixture.digest() {
+		identity.FixtureDigest != scenario.fixtureDigest() {
 		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: terminal identity mismatch")
 	}
 	scenario.Decisions = slices.Clone(scenario.Decisions)
+	if scenario.Overlap != nil {
+		config := *scenario.Overlap
+		scenario.Overlap = &config
+	}
 	return Artifact{Identity: identity, Scenario: scenario, Expected: Evidence{
 		Records: records, Verdicts: final.Verdicts, Checksum: hex.EncodeToString(result.Checksum),
 	}}, nil

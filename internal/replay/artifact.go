@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/jalsol/everett/scenario"
 )
 
 const (
@@ -30,9 +32,10 @@ type Decision struct {
 }
 
 type Scenario struct {
-	Version   int        `json:"version"`
-	Fixture   Fixture    `json:"fixture"`
-	Decisions []Decision `json:"decisions"`
+	Version   int            `json:"version"`
+	Fixture   Fixture        `json:"fixture"`
+	Overlap   *OverlapConfig `json:"overlap,omitempty"`
+	Decisions []Decision     `json:"decisions"`
 }
 
 type Identity struct {
@@ -53,8 +56,9 @@ type Boundary struct {
 }
 
 type Observation struct {
-	Kind    string   `json:"kind"`
-	Records []string `json:"records"`
+	Kind    string          `json:"kind"`
+	Records []string        `json:"records"`
+	Event   *scenario.Event `json:"event,omitempty"`
 }
 
 type Record struct {
@@ -66,9 +70,10 @@ type Record struct {
 }
 
 type Verdict struct {
-	Name      string `json:"name"`
-	Exercised bool   `json:"exercised"`
-	Passed    bool   `json:"passed"`
+	Name      string            `json:"name"`
+	Exercised bool              `json:"exercised"`
+	Passed    bool              `json:"passed"`
+	Property  *scenario.Verdict `json:"property,omitempty"`
 }
 
 type Evidence struct {
@@ -89,6 +94,15 @@ func (f Fixture) digest() string {
 	return hex.EncodeToString(sum[:])
 }
 
+func (s Scenario) fixtureDigest() string {
+	if s.Overlap == nil {
+		return s.Fixture.digest()
+	}
+	data, _ := json.Marshal(s.Overlap)
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func decodeJSON(data []byte, dst any) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -104,6 +118,9 @@ func decodeJSON(data []byte, dst any) error {
 func (s Scenario) validate() error {
 	if s.Version != artifactVersion {
 		return fmt.Errorf("unsupported scenario version %d", s.Version)
+	}
+	if s.Overlap != nil {
+		return s.validateOverlap()
 	}
 	isRecord := func(record string) bool {
 		return len(record) == 1 && record[0] >= 'A' && record[0] <= 'Z'
@@ -156,7 +173,7 @@ func (a Artifact) validate() error {
 	if err := a.Scenario.validate(); err != nil {
 		return err
 	}
-	if a.Identity.FixtureDigest != a.Scenario.Fixture.digest() {
+	if a.Identity.FixtureDigest != a.Scenario.fixtureDigest() {
 		return fmt.Errorf("identity.fixture_digest does not match scenario.fixture")
 	}
 	return nil

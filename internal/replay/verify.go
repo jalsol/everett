@@ -34,7 +34,7 @@ func verifyExact(reference, actual Artifact) error {
 	if _, err := compareRecords(reference.Expected.Records, actual.Expected.Records); err != nil {
 		return fmt.Errorf("%w: %w", errReproducibility, err)
 	}
-	if !slices.Equal(reference.Expected.Verdicts, actual.Expected.Verdicts) {
+	if !reflect.DeepEqual(reference.Expected.Verdicts, actual.Expected.Verdicts) {
 		return fmt.Errorf("%w: property verdicts changed", errReproducibility)
 	}
 	if reference.Expected.Checksum != actual.Expected.Checksum {
