@@ -26,7 +26,16 @@ import (
 const (
 	gosimToolPath   = "github.com/neria-cloud/gosim/cmd/gosim"
 	gosimModulePath = "github.com/neria-cloud/gosim"
+	maxLogBytes     = 512 * 1024
 )
+
+type limitedTestLog struct{ strings.Builder }
+
+func (log *limitedTestLog) Write(p []byte) (int, error) {
+	limit := min(len(p), max(0, maxLogBytes-log.Len()))
+	log.Builder.Write(p[:limit])
+	return len(p), nil
+}
 
 // gosimIdentity mirrors the canonical identity emitted by GoSim's lookup-test.
 type gosimIdentity struct {

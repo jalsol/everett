@@ -13,6 +13,13 @@ import (
 	"github.com/jalsol/everett/internal/testprotocol"
 )
 
+type ViolationSignature struct {
+	Property string   `json:"property"`
+	Trigger  string   `json:"trigger,omitempty"`
+	Affected []string `json:"affected,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
+}
+
 type ProgramFinding struct {
 	Signature  ViolationSignature `json:"signature"`
 	Discovery  Artifact           `json:"discovery"`

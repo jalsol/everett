@@ -17,6 +17,13 @@ import (
 	"github.com/jalsol/everett/internal/testprotocol"
 )
 
+type Policy string
+
+const (
+	Uniform Policy = "uniform-v1"
+	Guided  Policy = "guided-v1"
+)
+
 type ProgramRequest struct {
 	Project      ProjectTest
 	CampaignSeed uint64

@@ -4,12 +4,19 @@ package replay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 
 	"github.com/jalsol/everett/internal/testprotocol"
 	"github.com/jalsol/everett/scenario"
+)
+
+var (
+	errIncompatible    = errors.New("incompatible replay")
+	errMissingEvidence = errors.New("missing replay evidence")
+	errReproducibility = errors.New("reproducibility failure")
 )
 
 // ReplayProgram replays a saved program artifact in exact or regression mode.

@@ -38,6 +38,6 @@
 ## 6. Example and end-to-end verification
 
 - [x] 6.1 Update the standalone checkout-example repository to use a normal program workload: keep the product package dependency-free, fuzz a single-threaded request sequence and add a case where application-owned concurrency exposes an environment-dependent failure. Replace the action-order harness with the workload API and documented `everett fuzz` setup. Verify plain `go test`, a confirmed violation with a replay command, and a fixed-build regression.
-- [x] 6.2 Update the Everett README, user manual and exploration docs to present the normal-program workflow as the primary project path and the action-order SDK as an explicit scenario facility. Verify every documented command and link against the updated example.
+- [x] 6.2 Update the Everett README and user manual to present normal-program fuzzing as the only workflow and remove action-order and collector documentation. Verify every documented command and link against the updated example.
 - [x] 6.3 Add an end-to-end test using a temporary external module that exercises native fallback, a simulated violation, exact replay and a regression-mode fix, plus a deterministic campaign with a fixed budget. Verify the test runs from the repository test command without requiring a published Everett release.
-- [x] 6.4 Run the existing action-order tests and replay artifacts after the new worker/CLI paths land, confirming they remain readable and unchanged. Verify the existing collector explore/replay/CI commands still pass.
+- [x] 6.4 Remove the action-order SDK, collector demonstration, explore command, scenario discovery/replay support, related tests, specs and CI, and verify the remaining program workflow tests pass.

@@ -2,9 +2,7 @@
 
 ## Context
 
-Everett has two execution paths. The bundled collector runs in a GoSim worker and the action-order explorer chooses registered actions; external Go project tests are built with `go test -c` and run natively, using `scenario.RunTest` and `internal/testprotocol` to replay an action order. The normal test framework, GoSim seed selection and the replay/finding machinery are already present, but the external path has no simulator and only explores harness actions.
-
-The new workflow must therefore add a third kind of run without disturbing either existing path: an ordinary Go test built and executed as a GoSim worker, driven by a workload SDK, with recorded inputs and environment settings. The product package stays an ordinary dependency; the workload/harness may depend on the SDK and, when it declares simulated nodes or faults, on GoSim.
+Everett previously had two execution paths: a bundled collector in a GoSim worker and an action-order explorer that chose registered actions. Both used `scenario.RunTest` and a scenario replay protocol. This change replaces those paths with one workflow: an ordinary Go test built and executed as a GoSim worker, driven by a workload SDK, with recorded inputs and environment settings. The action-order SDK, collector demonstration, discovery command and scenario replay artifacts are removed. The product package stays an ordinary dependency; the workload/harness may depend on the SDK and, when it declares simulated nodes or faults, on GoSim.
 
 ## Goals / Non-Goals
 
@@ -12,23 +10,23 @@ The new workflow must therefore add a third kind of run without disturbing eithe
 
 - Make an ordinary top-level Go test under GoSim the unit that is repeated, with the program owning its control flow and concurrency.
 - Make input and environment choices separately recorded, mutable and replayable.
-- Reuse the existing finding, confirmation, report, exit-code and exact/regression replay contracts where they fit.
+- Reuse the finding, confirmation, report, exit-code and exact/regression replay contracts for the new program workflow.
 - Keep the local `go test` fallback usable with no Everett runner.
+- Remove the action-order scenario SDK, collector demonstration and old scenario replay path.
 
 **Non-Goals**
 
 - Snapshot-and-branch execution. This change uses one deterministic execution per worker run and changes inputs/environment between runs.
 - Clock skips, thread-pausing and CPU-modulation faults. They need runtime capabilities GoSim does not currently expose. The profile validates and rejects classes that the selected simulator cannot provide.
 - Automatic compiler-level code coverage. GoSim does not currently carry Go's coverage instrumentation through translation, so this slice uses declared coverage points, guidance signals, input-decision coverage and fault encounters. Compiler coverage can become another coverage source later.
-- Replacing the action-order SDK or making its artifacts incompatible.
 
 ## Decisions
 
 ### Run an ordinary Go test as a GoSim worker
 
-Use the same worker path the collector uses, extended to an external package. The target module opts into GoSim with the tool dependency and `gosim.json`; Everett resolves the package, checks/built the worker with `go tool gosim build-tests` (using `lookup-test` when it already exists), records the GoSim build/toolchain/feature identity, and starts a fresh worker for each candidate run with a fixed seed. This matches the fresh-process assumption behind current exact replay and avoids a failed run contaminating the next.
+Build and run an external Go test package as a GoSim worker. The target module opts into GoSim with the tool dependency and `gosim.json`; Everett resolves the package, checks/built the worker with `go tool gosim build-tests` (using `lookup-test` when it already exists), records the GoSim build/toolchain/feature identity, and starts a fresh worker for each candidate run with a fixed seed. A project without the GoSim tool dependency gets a clear setup error rather than a native run silently pretending to be simulated.
 
-The worker is selected by a new top-level `everett fuzz --test TestName` command. `explore` remains the action-order workflow. Keeping the commands separate avoids guessing whether a test wants action ordering or a normal workload before building it, and leaves existing report consumers alone. A project without the GoSim tool dependency gets a clear setup error rather than a native run silently pretending to be simulated.
+The worker is selected by `everett fuzz --test TestName`. The old `explore` command, action-order SDK and collector demonstration are removed rather than kept as a second workflow.
 
 ### Put the workload contract in `scenario`, with a native fallback
 
@@ -58,7 +56,7 @@ Record reached declared coverage points, numeric/boolean/JSON guidance values wi
 
 ### Keep findings and replay in the existing envelope
 
-Add a program-run section to the versioned artifact envelope, with its own run version and replay revision. It contains the test/package identity, GoSim build identity and features, seed, input tape, fault profile and resolved injections, lifecycle/coverage/guidance evidence, property catalog and verdicts, and an execution checksum. `inspect` recognizes both existing scenario artifacts and program artifacts. Exact replay requires matching build, simulator configuration, seed, inputs, faults, trace and verdicts; regression replay keeps the seed, inputs and fault profile, allows a changed build and reports current properties. Existing scenario artifacts remain valid and unchanged.
+Define the versioned program artifact envelope, with its own run version and replay revision. It contains the test/package identity, GoSim build identity and features, seed, input tape, fault profile and resolved injections, lifecycle/coverage/guidance evidence, property catalog and verdicts, and an execution checksum. `inspect` reads program artifacts. Exact replay requires matching build, simulator configuration, seed, inputs, faults, trace and verdicts; regression replay keeps the seed, inputs and fault profile, allows a changed build and reports current properties. Old scenario artifacts and their replay path are removed.
 
 A confirmed program violation is rerun twice from its artifact before being retained, following the current finding behavior. The first slice does not promise input minimization; retaining the exact tape is more valuable than a half-reduced witness until a program-aware reducer exists.
 
@@ -73,4 +71,4 @@ A confirmed program violation is rerun twice from its artifact before being reta
 
 ## Migration Plan
 
-Introduce the SDK workload API and protocol alongside `scenario.RunTest`. Add the `fuzz` command and program artifact handling without changing `explore` or existing artifact decoding. Validate against a temporary external module that imports the product package and uses GoSim with no extra product changes. Then update the user manual and standalone checkout example to make the normal-program workflow the front door, leaving action-order exploration documented as the explicit scenario facility. Rollback is removal of the new command/workload path; old scenarios, artifacts and replay modes continue to work throughout.
+Introduce the SDK workload API and protocol, the `fuzz` command, program artifact handling, and the program worker path. Remove `explore`, the action-order SDK, the collector demonstration, old scenario discovery/replay code, their tests, specs and CI, then rewrite the user manual and standalone checkout example around normal-program fuzzing. Validate against a temporary external module that imports the product package and uses GoSim with no extra product changes. Rollback is removal of the new command/workload path.

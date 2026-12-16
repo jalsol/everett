@@ -13,7 +13,7 @@ Antithesis keeps the program autonomous and fuzzes what surrounds it: it supplie
 - Add environment fuzzing. Simulation seeds control scheduler and application randomness, virtual time and simulated I/O. A versioned fault profile enables deterministic network, filesystem and node faults plus user-defined fault hooks. Faults can be paused around properties, and the report identifies enabled and injected faults.
 - Add Antithesis-style properties. The SDK supports always, always-or-unreachable, sometimes, reachable and unreachable assertions with stable message identities. Assertions record violations without terminating the program, and every declared property is listed so a never-evaluated property is visible instead of silently passing.
 - Add guidance and bounded search. Workloads can emit explicit coverage points and numeric, boolean or JSON guidance. Everett combines them with visited input decisions, fault encounters and property outcomes to choose later runs under reproducible run and time budgets. A finding records the seed, input decisions and fault configuration needed for exact replay.
-- Promote this workflow in the documentation and the standalone checkout example. The action-order SDK remains an explicit scenario facility; it is no longer the way a normal program is presented to Everett.
+- Promote this workflow in the documentation and the standalone checkout example, and remove the action-order scenario SDK, collector demonstration, discovery path and scenario artifact replay so normal-program fuzzing is Everett's project workflow.
 
 ## Capabilities
 
@@ -31,6 +31,6 @@ Antithesis keeps the program autonomous and fuzzes what surrounds it: it supplie
 
 ## Impact
 
-The work affects the external-project worker path, the CLI and its reports, the `scenario` SDK, test protocol and replay artifacts, and documentation. The existing action-order exploration and its saved artifacts remain supported. The standalone checkout example and its harness change to a normal-program workload, so its old ordering demonstration is replaced.
+The work affects the external-project worker path, the CLI and its reports, the `scenario` SDK, test protocol and replay artifacts, and documentation. The previous action-order exploration, its saved artifacts, collector demonstration and scenario replay path are removed. The standalone checkout example and its harness change to a normal-program workload, so its old ordering demonstration is replaced.
 
 This change does not implement Antithesis's snapshot-and-branch hypervisor: the first search operates on deterministic single-history runs that can be repeated with changed inputs and seeds. Compiler-level code coverage, clock skips, thread pauses and CPU modulation are also not part of this slice; the guidance and fault interfaces are designed so those can be added without changing the workload contract.
