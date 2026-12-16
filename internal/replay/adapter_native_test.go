@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,7 @@ func (a *adapter) run(t *testing.T, scenario Scenario, seed int64) (Artifact, er
 		a.discard()
 		return Artifact{}, fmt.Errorf("incomplete worker run: terminal identity mismatch")
 	}
+	scenario.Decisions = slices.Clone(scenario.Decisions)
 	return Artifact{Identity: identity, Scenario: scenario, Expected: Evidence{
 		Records: records, Verdicts: final.Verdicts, Checksum: hex.EncodeToString(result.Checksum),
 	}}, nil

@@ -15,7 +15,7 @@
 
 ## 3. Decide whether replay is reliable enough
 
-- [ ] 3.1 Separate exact and regression comparison modes. Test a changed checksum, a missing checksum, a changed build and a corrected fixture whose previously failing trigger still runs.
+- [x] 3.1 Separate exact and regression comparison modes. Test a changed checksum, a missing checksum, a changed build and a corrected fixture whose previously failing trigger still runs.
 - [ ] 3.2 Run the reference case 100 times across fresh and reused workers interleaved with other seeds. Save the identity, trace and checksum comparison counts and require 100 exact matches.
 - [ ] 3.3 Replay paired histories through the chosen fork and verify a deliberately changed earlier observation is rejected at its first divergent boundary even when final states match.
 - [ ] 3.4 Measure reconstruction cost at depths 1, 10 and 100. Publish the matrix, limitations and a go or no-go decision linked to the preceding results. Preserve a minimal reproducer for any failed gate.
