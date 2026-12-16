@@ -197,6 +197,9 @@ func invoke(request replay.Request) (replay.Summary, error) {
 		if inspection.Artifact == nil {
 			return replay.Summary{}, errors.New(inspection.Error)
 		}
+		if inspection.Artifact.Program != nil {
+			return replay.ReplayProgram(ctx, request)
+		}
 		project = inspection.Artifact.Scenario.Project
 	}
 	if project != nil {

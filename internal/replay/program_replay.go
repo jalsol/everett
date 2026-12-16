@@ -1,0 +1,173 @@
+//go:build !sim
+
+package replay
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"slices"
+
+	"github.com/jalsol/everett/internal/testprotocol"
+	"github.com/jalsol/everett/scenario"
+)
+
+// ReplayProgram replays a saved program artifact in exact or regression mode.
+func ReplayProgram(ctx context.Context, request Request) (Summary, error) {
+	if request.Mode != "exact" && request.Mode != "regression" {
+		return NewSummary("replay", 2, "replay requires exact or regression mode"), nil
+	}
+	artifact, err := readArtifact(request.Artifact)
+	if err != nil {
+		return Summary{}, err
+	}
+	if artifact.Program == nil {
+		return Summary{}, fmt.Errorf("artifact does not contain a program run")
+	}
+	worker, err := prepareProgramWorker(ctx, artifact.Program.Test)
+	if err != nil {
+		return Summary{}, err
+	}
+	return executeProgramReplay(ctx, request.Mode, artifact, worker.Identity.Features, worker.run), nil
+}
+
+func executeProgramReplay(ctx context.Context, mode string, reference Artifact, features []string, run programRunFunc) Summary {
+	if reference.Program == nil {
+		return NewSummary("replay", 2, "artifact does not contain a program run")
+	}
+	request := testprotocol.WorkloadRequest{
+		Version:      testprotocol.WorkloadVersion,
+		Test:         reference.Program.Test.Name,
+		Seed:         reference.Program.Seed,
+		InputSeed:    reference.Program.InputSeed,
+		Mode:         testprotocol.ModeReplay,
+		Properties:   slices.Clone(reference.Program.Properties),
+		Decisions:    slices.Clone(reference.Program.Decisions),
+		Features:     slices.Clone(features),
+		FaultProfile: reference.Program.FaultProfile,
+	}
+	result, err := run(ctx, request)
+	if err != nil {
+		summary := NewSummary("replay", 2, err.Error())
+		summary.Mode = mode
+		return summary
+	}
+	current := programArtifact(result)
+	verdicts := result.Program.Verdicts
+	switch mode {
+	case "exact":
+		if err := verifyProgramExact(reference, current); err != nil {
+			summary := NewSummary("replay", 2, err.Error())
+			summary.Mode = mode
+			return summary
+		}
+	case "regression":
+		verdicts, err = verifyProgramRegression(reference, current)
+		if err != nil {
+			summary := NewSummary("replay", 2, err.Error())
+			summary.Mode = mode
+			return summary
+		}
+	default:
+		return NewSummary("replay", 2, "replay requires exact or regression mode")
+	}
+	code, reason := programVerdictResult(verdicts)
+	summary := NewSummary("replay", code, reason)
+	summary.Mode = mode
+	summary.Artifact = &current
+	summary.Verdicts = verdicts
+	for _, verdict := range verdicts {
+		summary.Required = append(summary.Required, verdict.Name)
+	}
+	return summary
+}
+
+func verifyProgramExact(reference, actual Artifact) error {
+	if reference.Program == nil || actual.Program == nil {
+		return fmt.Errorf("%w: missing program evidence", errMissingEvidence)
+	}
+	before, after := reference.Program, actual.Program
+	if !compatibleProgramIdentity(reference.Identity, actual.Identity) {
+		return fmt.Errorf("%w: build, simulator or seed identity changed", errIncompatible)
+	}
+	if before.Test != after.Test || before.Seed != after.Seed {
+		return fmt.Errorf("%w: test or seed changed", errIncompatible)
+	}
+	if !reflect.DeepEqual(before.Decisions, after.Decisions) {
+		return fmt.Errorf("%w: input decisions changed", errIncompatible)
+	}
+	if !reflect.DeepEqual(before.FaultProfile, after.FaultProfile) {
+		return fmt.Errorf("%w: fault profile changed", errIncompatible)
+	}
+	if before.Invalid != "" || after.Invalid != "" {
+		return fmt.Errorf("%w: incomplete program run", errMissingEvidence)
+	}
+	if before.Checksum == "" || after.Checksum == "" {
+		return fmt.Errorf("%w: program execution checksum", errMissingEvidence)
+	}
+	if !reflect.DeepEqual(before.Faults, after.Faults) {
+		return fmt.Errorf("%w: injected faults changed", errReproducibility)
+	}
+	if !reflect.DeepEqual(before.Evaluations, after.Evaluations) ||
+		!reflect.DeepEqual(before.Events, after.Events) ||
+		!reflect.DeepEqual(before.Coverage, after.Coverage) ||
+		!reflect.DeepEqual(before.Guidance, after.Guidance) ||
+		!reflect.DeepEqual(before.Pauses, after.Pauses) {
+		return fmt.Errorf("%w: ordered program observations changed", errReproducibility)
+	}
+	if !reflect.DeepEqual(before.Verdicts, after.Verdicts) {
+		return fmt.Errorf("%w: property verdicts changed", errReproducibility)
+	}
+	if before.Checksum != after.Checksum {
+		return fmt.Errorf("%w: execution checksum changed", errReproducibility)
+	}
+	return nil
+}
+
+func verifyProgramRegression(reference, actual Artifact) ([]Verdict, error) {
+	if reference.Program == nil || actual.Program == nil {
+		return nil, fmt.Errorf("%w: missing program evidence", errMissingEvidence)
+	}
+	before, after := reference.Program, actual.Program
+	if before.Test != after.Test || before.Seed != after.Seed ||
+		!reflect.DeepEqual(before.Decisions, after.Decisions) ||
+		!slices.Equal(before.Properties, after.Properties) ||
+		!reflect.DeepEqual(before.FaultProfile, after.FaultProfile) {
+		return nil, fmt.Errorf("%w: test, seed, inputs, catalog or fault profile changed", errIncompatible)
+	}
+	if before.Invalid != "" || after.Invalid != "" || after.Checksum == "" {
+		return nil, fmt.Errorf("%w: incomplete program replay", errMissingEvidence)
+	}
+	for _, previous := range before.Verdicts {
+		if previous.Property == nil || previous.Property.Status != scenario.Violation {
+			continue
+		}
+		if !slices.ContainsFunc(after.Evaluations, func(evaluation testprotocol.Evaluation) bool {
+			return evaluation.Property == previous.Name
+		}) {
+			return nil, fmt.Errorf("%w: previously violated property %s was not exercised", errMissingEvidence, previous.Name)
+		}
+	}
+	return slices.Clone(after.Verdicts), nil
+}
+
+func programVerdictResult(verdicts []Verdict) (int, string) {
+	if len(verdicts) == 0 {
+		return 2, "missing required property evidence"
+	}
+	for _, verdict := range verdicts {
+		if verdict.Property != nil && verdict.Property.Status == scenario.Violation {
+			return 1, ""
+		}
+	}
+	for _, verdict := range verdicts {
+		if !verdict.Passed {
+			status := "unexercised"
+			if verdict.Property != nil {
+				status = string(verdict.Property.Status)
+			}
+			return 2, fmt.Sprintf("required property %q is %s", verdict.Name, status)
+		}
+	}
+	return 0, ""
+}
