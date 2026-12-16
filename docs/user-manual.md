@@ -19,7 +19,10 @@ workers.
 Use Linux amd64 with Git, Go, and a C compiler. Everett uses Go 1.26.12 and
 GoSim v0.9.2. The first run can download the pinned toolchain and
 dependencies. Once the module cache is populated, builds and workers run with
-`GOPROXY=off`. [Semaphore example](https://github.com/jalsol/everett-checkout-example)
+`GOPROXY=off`. The [semaphore examples](https://github.com/jalsol/everett-checkout-example)
+pair a short quickstart with a flagship benchmark: plain Go and GoSim alone
+pass the same workload, while Everett confirms a finding from generated inputs
+and simulation seeds.
 
 Run these commands from the checkout root to build the current CLI.
 
@@ -28,7 +31,7 @@ GOTOOLCHAIN=go1.26.12 go build -o .gosim/everett ./cmd/everett
 ```
 
 For a normal program in another module, install the CLI at the same version as
-the SDK; the semaphore example shows the complete module setup.
+the SDK; the examples show the complete module setup.
 
 ## Fuzz an ordinary Go program
 
