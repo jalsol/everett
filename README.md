@@ -44,6 +44,12 @@ worker after two wall-clock seconds per run. GoSim's close can wait up to five
 more seconds before killing the process. A timed-out or invalid run is
 incomplete, and the next run starts a fresh worker.
 
+## Explore the collector
+
+Run `./scripts/everett-demo.sh` on Linux amd64 to discover the synthetic
+collector failure, inspect the saved evidence, and replay it.
+[Demo, benchmark, and CI commands](docs/exploration.md)
+
 ## Review the plans
 
 With OpenSpec installed, run these commands from the checkout.

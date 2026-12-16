@@ -59,3 +59,44 @@ Build the pinned worker before rerunning the benchmark. [Worker build commands](
 ```sh
 GOTOOLCHAIN=go1.26.12 GOPROXY=off go test -ldflags=-checklinkname=0 ./internal/replay -run '^TestPairedExplorationBenchmark$' -v
 ```
+
+## Local demo
+
+From a Linux amd64 checkout, run the demo with a C compiler and Python 3
+available. It builds the pinned worker and runs both collector variants from
+an empty history.
+
+```sh
+./scripts/everett-demo.sh
+```
+
+The corrected fixture exits 0 and records new transitions. The faulty fixture
+exits 1 after confirming the lost record with two exact reruns. The one-run
+campaign exits 2 and lists the untried choices. The script saves every summary
+under `.gosim/demo/` and checks that inspecting and replaying the retained
+failure work.
+
+The commands can also run separately after the build. The exploration summary
+contains the retained artifact path and exact replay arguments.
+
+```sh
+.gosim/everett explore --faulty --policy uniform --campaign-seed 7 --simulation-seed 108
+.gosim/everett inspect /path/to/finding-1.json
+.gosim/everett replay --mode exact /path/to/finding-1.json
+```
+
+## CI invocation
+
+Build the worker in the checkout under test. Use explicit regression mode
+when replaying an artifact saved against an earlier build. The current build
+must exercise and satisfy the preservation check for exit 0. CI can retain
+the versioned summary and the original artifact as separate evidence.
+
+```sh
+export GOTOOLCHAIN=go1.26.12
+go mod download
+export GOPROXY=off
+go tool gosim build-tests ./internal/replay
+go build -o .gosim/everett ./cmd/everett
+.gosim/everett replay --mode regression /path/to/reviewed-synthetic-history.json
+```
