@@ -9,7 +9,7 @@
 
 ## 2. Use observed behavior to guide selection
 
-- [ ] 2.1 Index declared queue, lifecycle and concurrency projections. Verify equivalent IDs collapse into the same bucket while a held operation and distinct incoming transitions remain visible.
+- [x] 2.1 Index declared queue, lifecycle and concurrency projections. Verify equivalent IDs collapse into the same bucket while a held operation and distinct incoming transitions remain visible.
 - [ ] 2.2 Implement uniform and guided policies with seeded sampling and stable ties. Validate branch order on a small fixed graph, including a low-priority branch reached through random sampling.
 - [ ] 2.3 Start with an empty corpus and the bounded two-order workload, supplying no failing history. Confirm both orderings are discovered and only the faulty overlapping case violates preservation.
 - [ ] 2.4 Publish paired baseline and guided benchmark results for fixed-run and equal-time budgets. Include misses, first detection time, distinct reproduced defects, clean-control false positives, coverage and replay cost.

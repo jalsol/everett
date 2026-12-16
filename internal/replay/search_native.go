@@ -19,10 +19,11 @@ type SearchOptions struct {
 }
 
 type History struct {
-	ID        string
-	Parent    string
-	Artifact  Artifact
-	Rejection string
+	ID         string
+	Parent     string
+	Artifact   Artifact
+	Rejection  string
+	Projection Projection
 }
 
 type Candidate struct {
@@ -40,6 +41,7 @@ type Campaign struct {
 	Exhaustive bool
 	Stop       string
 	Elapsed    time.Duration
+	Coverage   Coverage
 }
 
 func explore(ctx context.Context, run historyRunner, options SearchOptions) (result Campaign, err error) {
@@ -52,6 +54,8 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 	defer cancel()
 	result = Campaign{Remaining: []Candidate{{ID: "root"}}}
 	rejected := false
+	var indexCoverage coverageIndex
+	defer func() { result.Coverage = indexCoverage.totals() }()
 	for len(result.Remaining) != 0 {
 		switch {
 		case ctx.Err() != nil:
@@ -93,6 +97,14 @@ func explore(ctx context.Context, run historyRunner, options SearchOptions) (res
 			if _, err := verifyPrefix(parent.Artifact, actual, next.Boundary); err != nil {
 				history.Rejection = err.Error()
 			}
+		}
+		if history.Rejection == "" {
+			history.Projection = project(actual)
+			var source Projection
+			if next.Parent != 0 {
+				source = result.Histories[next.Parent-1].Projection
+			}
+			indexCoverage.record(source, next.Action, history.Projection, actual.Expected.Verdicts)
 		}
 		result.Histories = append(result.Histories, history)
 		if history.Rejection != "" {
