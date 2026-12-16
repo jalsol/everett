@@ -33,7 +33,7 @@
 - [x] 5.2 Retain confirmed program findings with a versioned artifact section containing test/build/simulator identity, seed, input tape, fault profile and injections, catalog, evidence, verdicts and checksum. Rerun a candidate twice before confirmation and make `inspect` display the program fields. Verify finding creation, confirmation, inspection and invalid/oversized artifact tests.
 - [x] 5.3 Implement exact and regression replay for program artifacts, comparing identity, seed, inputs, faults, trace and verdicts as specified, while allowing a changed build only in regression mode. Verify exact reproduction of a violation, regression after a fix, and rejection of truncated or mismatched runs.
 - [x] 5.4 Apply the versioned summary and exit-code contract to program campaigns and findings, including required properties, confirmed violations and incomplete results. Verify CLI integration tests for exit codes 0, 1 and 2 and the printed replay command.
-- [ ] 5.5 Document program findings, inspection, replay modes and CI use. Verify the documented commands against a retained program artifact.
+- [x] 5.5 Document program findings, inspection, replay modes and CI use. Verify the documented commands against a retained program artifact.
 
 ## 6. Example and end-to-end verification
 

@@ -335,6 +335,54 @@ reported as active in the pause evidence. A hook that returns an error or
 panics makes the run incomplete rather than turning the hook failure into a
 property violation.
 
+### Inspect and replay a program finding
+
+A confirmed program violation is retained under the campaign output directory
+with a JSON artifact and a separate evidence report. The evidence report keeps
+the discovery run, both confirmation reruns and any diagnostic detail.
+
+```sh
+artifact='/path/from/the/fuzz/report'
+.gosim/everett inspect "$artifact"
+.gosim/everett replay --mode exact "$artifact"
+.gosim/everett replay --mode regression "$artifact"
+```
+
+`inspect` reads the artifact without starting the workload. `artifact.program`
+contains the test, simulation seed, input decisions, resolved fault profile and
+injections, property catalog and verdicts, lifecycle events, coverage points,
+guidance, pause evidence and execution checksum. `artifact.identity` contains
+the test, build digest, toolchain, target, enabled simulator features, fixture
+digest, seed and trace revision.
+
+| Mode | What must match | What it does |
+| --- | --- | --- |
+| `exact` | Build identity, simulator features, test, seed, input decisions, fault profile and injections, ordered evidence, verdicts and checksum. | Reproduces the recorded violation. A changed build or divergent run exits 2. |
+| `regression` | Test, seed, input decisions, property catalog and fault profile. | Allows a changed build and assesses the current properties. The previously violated property must still be exercised. |
+
+A timeout, missing final response frame, truncated artifact or mismatched run
+is an incomplete result and never certifies success. Keep generated findings
+under `.gosim/` or outside the workload module: GoSim's build identity hashes
+local module contents, while `.gosim/` is excluded.
+
+### Program CI result contract
+
+Run `everett fuzz` from the workload module in CI and use its process exit code.
+Use `--format json` for the versioned summary and check `findings[].replay` for
+the local replay command.
+
+| Exit | Meaning |
+| ---: | --- |
+| 0 | Every required declared property was satisfied; additional coverage did not fail the run. |
+| 1 | A property violation was confirmed by two exact reruns and its artifact was retained. |
+| 2 | The invocation was invalid, a required property was unexercised, or a run was truncated or incomplete. |
+
+An unexercised required property is reported by name in `error` and in the
+property verdicts, including a `Sometimes` or `Reachable` property that never
+held. A campaign that stops at its run or wall budget still reports remaining
+work in `program.remaining` and marks itself non-exhaustive, while satisfying
+all required properties still exits 0.
+
 ## Use the Go SDK
 
 Import `github.com/jalsol/everett/scenario` to build scenarios in Go tests.
