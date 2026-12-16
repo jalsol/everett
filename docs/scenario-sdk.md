@@ -20,3 +20,12 @@ The example exercises all eight commands. [Runnable example](../scenario/example
 ```sh
 GOTOOLCHAIN=go1.26.12 go test ./scenario -run '^ExampleRunner$'
 ```
+
+### Virtual deadlines
+
+An eventual check opens a window on its declared trigger while eligible. The
+clock is simulation time. At the deadline, apply the events at that virtual
+instant in journal order, then expire any window still open. A completion at
+the deadline satisfies a still-eligible window. If eligibility ends first,
+the window closes as ineligible. A later eligible trigger opens a fresh
+window. An observation ending before a pending deadline is inconclusive.
