@@ -110,12 +110,12 @@ and manually dispatched discovery workflow uses three paired seeds and both
 policies. It uploads the versioned report, retained finding, and exact replay
 artifact for each confirmed fault.
 
-Run either workflow job locally from the checkout root. Place reports outside
+Run either workflow job locally with Python 3 from the checkout root. Place reports outside
 the source tree or under the ignored `.gosim/` directory.
 
 ```sh
-./scripts/everett-ci.sh regression .gosim/ci-regressions
-./scripts/everett-ci.sh discovery .gosim/ci-discovery
+python3 scripts/everett-ci.py regression .gosim/ci-regressions
+python3 scripts/everett-ci.py discovery .gosim/ci-discovery
 ```
 
 To review a replacement corpus, build the worker and export both independently
