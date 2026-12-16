@@ -276,6 +276,65 @@ Everett reports a setup error naming the missing `go.mod` tool statement or
 `gosim.json` field before it executes the workload. The product package itself
 does not need Everett or GoSim imports; only the test harness calls the SDK.
 
+### Environment faults
+
+Pass `--fault-profile profile.json` to `everett fuzz` to enable deterministic
+environment faults. A profile is versioned and lists only the classes to
+enable; a class that is absent or disabled is never injected.
+
+```json
+{
+  "version": 1,
+  "allow_overlap": false,
+  "classes": [
+    {"class": "network-partition", "targets": ["10.0.0.1->10.0.0.2"], "rate": 0.2, "min_duration_ns": 1000000, "max_duration_ns": 5000000},
+    {"class": "node-crash", "targets": ["server"]},
+    {"class": "hook", "rate": 0.5, "targets": ["custom"]}
+  ]
+}
+```
+
+`rate` is the probability of an injection at each seeded virtual-time slot;
+`min_duration_ns` and `max_duration_ns` bound timed faults. `allow_overlap`
+controls whether a timed fault may start while another is active. Network
+faults name a directed link as `from->to` IPv4 addresses. Node and filesystem
+faults name a workload machine declared in `Workload.Nodes`; declare a stable
+IPv4 address on the node when network peers need to address it.
+
+| Class | Effect | Required GoSim feature |
+| --- | --- | --- |
+| `network-delay` | Sets link latency bounds (`min_latency_ns`, `max_latency_ns`, `lambda`). | `net` |
+| `network-loss` | Sets link fail and repair probabilities (`fail_probability`, `repair_probability`). | `net` |
+| `network-partition` | Partitions a link for a bounded interval. | `net` |
+| `node-stop` | Stops a declared machine. | `rt` |
+| `node-crash` | Crashes a declared machine. | `rt` |
+| `node-restart` | Restarts a declared machine. | `rt` |
+| `filesystem-crash` | Applies the pending-state crash mode and crashes the target machine. | `fs` |
+| `filesystem-read-only` | Makes a declared machine's filesystem read-only for a bounded interval. | `fs` |
+| `filesystem-sync` | Introduces sync failure probabilities (`fail_probability`, `repair_probability`). | `fs` |
+| `hook` | Invokes user hooks registered with `AddFaultHook`. | `rt` |
+
+Fault timing and selection derive from the simulation seed and profile digest.
+The report records the resolved profile and each injection's class, target and
+virtual interval. Identical seed, profile and program produce the same fault
+history. The profile is validated against the worker's `gosim.json` features
+before execution; an unknown class or a class that needs a disabled `net` or
+`fs` feature is rejected and named in the error. Node and filesystem faults
+also require a declared machine target.
+
+A workload can pause and resume injection around a consistency check:
+
+```go
+ctx.PauseFaults()
+checkConsistency()
+ctx.ResumeFaults()
+```
+
+Pausing stops new injections; already active faults keep running and are
+reported as active in the pause evidence. A hook that returns an error or
+panics makes the run incomplete rather than turning the hook failure into a
+property violation.
+
 ## Use the Go SDK
 
 Import `github.com/jalsol/everett/scenario` to build scenarios in Go tests.
