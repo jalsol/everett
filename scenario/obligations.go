@@ -30,3 +30,9 @@ func (o *Obligations) Pending() []string {
 	slices.Sort(records)
 	return records
 }
+
+func (o *Obligations) acknowledge(record string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.pending, record)
+}
