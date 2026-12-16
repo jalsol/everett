@@ -32,7 +32,7 @@ func programTestResult(request testprotocol.WorkloadRequest, program ProgramRun)
 	identity := Identity{
 		TestID: "TestProgram", BuildDigest: "build", ReplayRevision: "rev",
 		Toolchain: "go1.26.12", Target: "linux/amd64", Features: []string{"rt"},
-		Seed: request.Seed, Trace: programTrace,
+		FixtureDigest: programFixtureDigest(program.Test), Seed: request.Seed, Trace: programTrace,
 	}
 	return ProgramResult{Identity: identity, Program: program}
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 
 	"github.com/jalsol/everett/internal/testprotocol"
 )
@@ -39,9 +40,39 @@ type ProgramResult struct {
 func (p *ProgramRun) checksum() string {
 	copy := *p
 	copy.Checksum = ""
+	copy.Mode = ""
+	copy.InputSeed = 0
 	data, _ := json.Marshal(copy)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+func (p ProgramRun) validate() error {
+	if p.Version != programArtifactVersion {
+		return fmt.Errorf("unsupported program run version %d", p.Version)
+	}
+	if p.Test.Package == "" || p.Test.Name == "" {
+		return fmt.Errorf("program run requires a package and test")
+	}
+	if p.Invalid != "" {
+		return fmt.Errorf("program run is incomplete: %s", p.Invalid)
+	}
+	response := testprotocol.WorkloadResponse{
+		Version: testprotocol.WorkloadVersion, Test: p.Test.Name,
+		Properties: p.Properties, Decisions: p.Decisions, Evaluations: p.Evaluations,
+		Events: p.Events, Coverage: p.Coverage, Guidance: p.Guidance,
+		Pauses: p.Pauses, FaultProfile: p.FaultProfile, Faults: p.Faults,
+	}
+	if err := response.Validate(); err != nil {
+		return fmt.Errorf("program run: %w", err)
+	}
+	if len(p.Verdicts) != len(p.Properties) {
+		return fmt.Errorf("program run must report one verdict per declared property")
+	}
+	if p.Checksum == "" || p.Checksum != p.checksum() {
+		return fmt.Errorf("program run checksum does not match its evidence")
+	}
+	return nil
 }
 
 func programFixtureDigest(target ProjectTest) string {

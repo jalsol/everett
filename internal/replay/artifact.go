@@ -92,9 +92,10 @@ type Evidence struct {
 }
 
 type Artifact struct {
-	Identity Identity `json:"identity"`
-	Scenario Scenario `json:"scenario"`
-	Expected Evidence `json:"expected"`
+	Identity Identity    `json:"identity"`
+	Scenario Scenario    `json:"scenario"`
+	Expected Evidence    `json:"expected"`
+	Program  *ProgramRun `json:"program,omitempty"`
 }
 
 func (f Fixture) digest() string {
@@ -199,6 +200,19 @@ func decodeScenario(data []byte) (Scenario, error) {
 }
 
 func (a Artifact) validate() error {
+	if a.Program != nil {
+		if a.Scenario.Version != 0 {
+			return fmt.Errorf("artifact cannot contain both scenario and program sections")
+		}
+		if err := a.Program.validate(); err != nil {
+			return err
+		}
+		if a.Identity.TestID != a.Program.Test.Name || a.Identity.Seed != a.Program.Seed ||
+			a.Identity.Trace != programTrace || a.Identity.FixtureDigest != programFixtureDigest(a.Program.Test) {
+			return fmt.Errorf("program identity does not match program metadata")
+		}
+		return nil
+	}
 	if err := a.Scenario.validate(); err != nil {
 		return err
 	}

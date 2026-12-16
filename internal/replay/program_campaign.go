@@ -109,10 +109,11 @@ func RunProgram(ctx context.Context, request Request) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	if options.Output != "" {
-		if err := os.MkdirAll(options.Output, 0o755); err != nil {
-			return Summary{}, err
-		}
+	if options.Output == "" {
+		options.Output = ".gosim/findings"
+	}
+	if err := os.MkdirAll(options.Output, 0o755); err != nil {
+		return Summary{}, err
 	}
 	if options.FaultProfile != nil {
 		if err := options.FaultProfile.ValidateFeatures(worker.Identity.Features); err != nil {
@@ -136,6 +137,22 @@ func RunProgram(ctx context.Context, request Request) (Summary, error) {
 	summary.Verdicts = campaign.Verdicts
 	for _, property := range catalogFromVerdicts(campaign.Verdicts) {
 		summary.Required = append(summary.Required, property)
+	}
+	findings, err := retainProgramFindings(ctx, worker.run, campaign, options.Output)
+	if err != nil {
+		return Summary{}, err
+	}
+	summary.Findings = findings
+	confirmed := false
+	for _, finding := range findings {
+		confirmed = confirmed || finding.Confirmed
+	}
+	if confirmed {
+		summary = NewSummary("fuzz", 1, "")
+		summary.Program, summary.Verdicts, summary.Required, summary.Findings = &campaign, campaign.Verdicts, summary.Required, findings
+	} else if len(findings) != 0 && summary.ExitCode == 0 {
+		summary = NewSummary("fuzz", 2, "program finding was not confirmed")
+		summary.Program, summary.Verdicts, summary.Required, summary.Findings = &campaign, campaign.Verdicts, summary.Required, findings
 	}
 	return summary, nil
 }
