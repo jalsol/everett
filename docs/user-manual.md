@@ -267,10 +267,8 @@ also runs Everett’s worker cancellation self-test, which checks that a
 canceled request returns no artifact, the worker exits cleanly, and a
 fresh worker can exactly replay the same scenario. It then runs the
 two-build procedure above. The scheduled or manually dispatched discovery
-workflow runs both policies across three paired seeds and uploads JSON
-summaries, replay artifacts, and confirmation evidence. For a downloaded
-report, replace its original runner path with the location of the extracted
-artifact.
+workflow runs both policies across three paired seeds. Run the same
+commands locally to retain the JSON reports and replay evidence.
 
 [CI and corpus maintenance](exploration.md#ci-invocation) · [Reviewed synthetic corpus](synthetic-regressions/)
 

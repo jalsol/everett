@@ -19,9 +19,3 @@ jobs:
           go-version-file: go.mod
       - name: Explore paired synthetic seeds
         run: python3 scripts/everett-ci.py discovery "$RUNNER_TEMP/everett-discovery"
-      - name: Retain summaries, findings, and replay artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: everett-discovery
-          path: ${{ runner.temp }}/everett-discovery/

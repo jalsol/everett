@@ -163,22 +163,32 @@ func TestOverlapReusesWorkerAfterHeldFrontier(t *testing.T) {
 }
 
 func TestHistoricalOverlapInspectionAndExactIncompatibility(t *testing.T) {
-	path := filepath.Join("..", "..", "docs", "synthetic-regressions", "archive", "overlap-queue-v1.json")
-	inspected := Inspect(path)
-	if inspected.ExitCode != 0 || inspected.Artifact == nil || inspected.Artifact.Identity.Trace != "" {
-		t.Fatalf("historical inspection = %+v", inspected)
+	input := overlapScenario(true, collect)
+	old := Artifact{
+		Identity: Identity{TestID: workerTestID, Seed: 1, FixtureDigest: input.fixtureDigest()},
+		Scenario: input,
+		Expected: Evidence{Records: []Record{
+			{Sequence: 1, Observation: &Observation{Kind: "queue", Records: []string{"A"}}},
+			{Sequence: 2, Observation: &Observation{Kind: "final"}},
+		}},
 	}
-	old := *inspected.Artifact
-	current, err := new(adapter).run(t, old.Scenario, old.Identity.Seed)
+	data, err := old.encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(verifyExact(old, current), errIncompatible) {
-		t.Fatal("old queue-based trace accepted for exact replay")
+	path := filepath.Join(t.TempDir(), "legacy-overlap.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	// Even with matched build identity, the trace revision is incompatible.
-	old.Identity.BuildDigest = current.Identity.BuildDigest
-	if !errors.Is(verifyExact(old, current), errIncompatible) {
+	inspected := Inspect(path)
+	if inspected.ExitCode != 0 || inspected.Artifact == nil || inspected.PeerEvidence != nil ||
+		len(inspected.Artifact.Expected.Records) != 2 ||
+		inspected.Artifact.Expected.Records[0].Observation.Kind != "queue" {
+		t.Fatalf("historical inspection = %+v", inspected)
+	}
+	current := old
+	current.Identity.Trace = overlapTrace
+	if !errors.Is(verifyExact(*inspected.Artifact, current), errIncompatible) {
 		t.Fatal("exact replay ignored the trace revision")
 	}
 }

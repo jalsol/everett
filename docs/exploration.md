@@ -90,8 +90,7 @@ contains the retained artifact path and exact replay arguments.
 
 Build the worker in the checkout under test. Use explicit regression mode
 when replaying an artifact saved against an earlier build. The current build
-must exercise and satisfy the preservation check for exit 0. CI can retain
-the versioned summary and the original artifact as separate evidence.
+must exercise and satisfy the preservation check for exit 0.
 
 ```sh
 export GOTOOLCHAIN=go1.26.12
@@ -104,10 +103,8 @@ go build -o .gosim/everett ./cmd/everett
 
 The change workflow replays the explicitly reviewed collector history. It
 commits B before sync finishes and must reproduce the preservation violation.
-The separate scheduled
-and manually dispatched discovery workflow uses three paired seeds and both
-policies. It uploads the versioned report, retained finding, and exact replay
-artifact for each confirmed failure.
+The separate scheduled and manually dispatched discovery workflow uses
+three paired seeds and both policies.
 
 Run either workflow job locally with Python 3 from the checkout root. Place reports outside
 the source tree or under the ignored `.gosim/` directory.
