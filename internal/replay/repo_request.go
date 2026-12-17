@@ -10,7 +10,6 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 )
 
@@ -432,20 +431,4 @@ func mutateRepoCase(input RepoCaseData, rng *rand.Rand, target RepoTarget) RepoC
 		output.Call = &call
 	}
 	return output
-}
-
-func repoCaseDigest(input RepoCaseData) string {
-	data, _ := json.Marshal(input)
-	hash := fnv.New64a()
-	_, _ = hash.Write(data)
-	return fmt.Sprintf("%x", hash.Sum64())
-}
-
-func sortedKeys(values map[string]any) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }

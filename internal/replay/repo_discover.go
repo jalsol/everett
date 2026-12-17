@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -366,11 +367,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 		if app.pkg.Name != "main" || !app.hasMain {
 			continue
 		}
-		reachablePaths := make([]string, 0)
-		for path := range repoReachablePackages(app.pkg.ImportPath, byPath) {
-			reachablePaths = append(reachablePaths, path)
-		}
-		sort.Strings(reachablePaths)
+		reachablePaths := sortedKeys(repoReachablePackages(app.pkg.ImportPath, byPath))
 		var routeFiles []repoParsedFile
 		var queryKeys []string
 		var bodyFields []RepoField
@@ -426,9 +423,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 			return left.File < right.File
 		})
 		sort.Strings(target.QueryKeys)
-		if target.QueryKeys != nil {
-			target.QueryKeys = compactStrings(target.QueryKeys)
-		}
+		target.QueryKeys = slices.Compact(target.QueryKeys)
 		target.BodyFields = sortRepoFields(target.BodyFields)
 	}
 	sort.Slice(inventory.Gaps, func(i, j int) bool {
@@ -454,16 +449,6 @@ func repoClassifyID(origin, pkg, name string) string {
 func repoWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-func compactStrings(values []string) []string {
-	var out []string
-	for _, value := range values {
-		if len(out) == 0 || out[len(out)-1] != value {
-			out = append(out, value)
-		}
-	}
-	return out
 }
 
 func parseRepoFiles(dir, moduleDir string, names []string, fset *token.FileSet, addGap func(RepoGap), importPath string) []repoParsedFile {
@@ -783,12 +768,7 @@ func discoverRepoQueryKeys(files []repoParsedFile) []string {
 			return true
 		})
 	}
-	result := make([]string, 0, len(keys))
-	for key := range keys {
-		result = append(result, key)
-	}
-	sort.Strings(result)
-	return result
+	return sortedKeys(keys)
 }
 
 func discoverRepoBodyFields(files []repoParsedFile, resolver *repoTypeResolver) []RepoField {
@@ -1030,21 +1010,3 @@ func renderTypeExpr(expr ast.Expr) string {
 	}
 	return out.String()
 }
-
-// repoParsePatternParts splits a literal ServeMux pattern into method and path.
-func repoParsePatternParts(pattern string) (method, path string) {
-	_, parsed, ok := repoParsePattern(pattern)
-	if !ok {
-		return "", ""
-	}
-	if before, _, found := strings.Cut(strings.TrimSpace(pattern), " "); found {
-		switch before {
-		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE":
-			method = before
-		}
-	}
-	return method, parsed
-}
-
-// osStat is a small indirection used by tests to snapshot module state.
-func osStat(path string) (os.FileInfo, error) { return os.Stat(path) }

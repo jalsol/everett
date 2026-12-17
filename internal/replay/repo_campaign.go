@@ -3,12 +3,13 @@
 package replay
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -176,14 +177,7 @@ func repoDiscoveryReport(inventory RepoInventory, request RepositoryRequest) Rep
 			Status: "discovered",
 		}
 		for _, route := range target.Routes {
-			packagePath := route.Package
-			if packagePath == "" {
-				packagePath = target.Package
-			}
-			routeReport := RepoRouteReport{
-				Route: route.Pattern, Method: route.Method, Path: route.Path,
-				Package: packagePath, Target: target.ID,
-			}
+			routeReport := newRouteReport(target, route)
 			targetReport.Routes = append(targetReport.Routes, routeReport)
 			report.Routes = append(report.Routes, routeReport)
 		}
@@ -208,18 +202,7 @@ func (c *repoCampaign) setupStates() {
 	for index, target := range c.inventory.Targets {
 		state := &repoTargetState{
 			target: target, reportIndex: index, status: "pending",
-			routes: make(map[string]*RepoRouteReport), seen: make(map[string]bool),
-		}
-		for _, route := range target.Routes {
-			packagePath := route.Package
-			if packagePath == "" {
-				packagePath = target.Package
-			}
-			report := &RepoRouteReport{
-				Route: route.Pattern, Method: route.Method, Path: route.Path,
-				Package: packagePath, Target: target.ID,
-			}
-			state.routes[route.Pattern] = report
+			routes: routeReports(target), seen: make(map[string]bool),
 		}
 		c.states = append(c.states, state)
 	}
@@ -307,7 +290,7 @@ func (c *repoCampaign) runTargetAttempt(state *repoTargetState) {
 		return
 	}
 	attempt := executeRepoAttempt(c.ctx, worker, state.target, caseData, timeout)
-	c.updateRoutes(state, attempt)
+	state.updateRoutes(attempt)
 	score := 0
 	for _, event := range attempt.Events {
 		if event.Kind != "entry" || event.Route == "" {
@@ -419,7 +402,32 @@ func (c *repoCampaign) runTimeout() time.Duration {
 	return timeout
 }
 
-func (c *repoCampaign) updateRoutes(state *repoTargetState, attempt repoAttemptResult) {
+func newRouteReport(target RepoTarget, route RepoRoute) RepoRouteReport {
+	pkg := route.Package
+	if pkg == "" {
+		pkg = target.Package
+	}
+	return RepoRouteReport{Route: route.Pattern, Method: route.Method, Path: route.Path, Package: pkg, Target: target.ID}
+}
+
+func routeReports(target RepoTarget) map[string]*RepoRouteReport {
+	reports := make(map[string]*RepoRouteReport, len(target.Routes))
+	for _, route := range target.Routes {
+		report := newRouteReport(target, route)
+		reports[route.Pattern] = &report
+	}
+	return reports
+}
+
+func (state *repoTargetState) sortedRoutes() []RepoRouteReport {
+	var reports []RepoRouteReport
+	for _, key := range sortedKeys(state.routes) {
+		reports = append(reports, *state.routes[key])
+	}
+	return reports
+}
+
+func (state *repoTargetState) updateRoutes(attempt repoAttemptResult) {
 	if len(state.routes) == 0 {
 		return
 	}
@@ -568,16 +576,7 @@ func (c *repoCampaign) finish() {
 			})
 		}
 		if len(state.routes) > 0 {
-			keys := make([]string, 0, len(state.routes))
-			for key := range state.routes {
-				keys = append(keys, key)
-			}
-			sort.Strings(keys)
-			record.Routes = nil
-			for _, key := range keys {
-				route := *state.routes[key]
-				record.Routes = append(record.Routes, route)
-			}
+			record.Routes = state.sortedRoutes()
 		}
 	}
 	c.report.Routes = nil
@@ -655,4 +654,14 @@ func repoRequestPattern(request RepositoryRequest) RepositoryRequest {
 		request.Output = ".gosim/findings"
 	}
 	return request
+}
+
+// Keep empty sets as JSON arrays in coverage reports.
+func sortedKeys[K cmp.Ordered, V any](values map[K]V) []K {
+	keys := make([]K, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

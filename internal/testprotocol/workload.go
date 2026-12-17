@@ -484,7 +484,6 @@ func MutateDecision(decision Decision, rng *rand.Rand) Decision {
 	case InputInt:
 		mutated.Int = decision.Min + int64(rng.Uint64N(uint64(decision.Max-decision.Min)+1))
 	case InputChoice:
-		slices.Clone(decision.Options)
 		mutated.Choice = decision.Options[rng.IntN(len(decision.Options))]
 	case InputBytes:
 		mutated.Bytes = slices.Clone(decision.Bytes)

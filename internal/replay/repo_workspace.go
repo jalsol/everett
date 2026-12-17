@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -112,11 +111,7 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 	for packagePath := range routePackages {
 		packageSet[packagePath] = true
 	}
-	packagePaths := make([]string, 0, len(packageSet))
-	for packagePath := range packageSet {
-		packagePaths = append(packagePaths, packagePath)
-	}
-	sort.Strings(packagePaths)
+	packagePaths := sortedKeys(packageSet)
 	hasApp := len(appPackages) > 0
 	runtimeImport := ""
 	if hasApp || len(routePackages) > 0 {
@@ -203,11 +198,7 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 		}
 		workspace.HarnessDigests[packagePath] = digest
 	}
-	harnessPackages := make([]string, 0, len(workspace.HarnessDigests))
-	for packagePath := range workspace.HarnessDigests {
-		harnessPackages = append(harnessPackages, packagePath)
-	}
-	sort.Strings(harnessPackages)
+	harnessPackages := sortedKeys(workspace.HarnessDigests)
 	if len(harnessPackages) > 0 {
 		workspace.HarnessDigest = workspace.HarnessDigests[harnessPackages[0]]
 	}
@@ -409,11 +400,7 @@ func repoAppendGoSum(path string) error {
 			lines[line] = true
 		}
 	}
-	merged := make([]string, 0, len(lines))
-	for line := range lines {
-		merged = append(merged, line)
-	}
-	sort.Strings(merged)
+	merged := sortedKeys(lines)
 	return os.WriteFile(path, []byte(strings.Join(merged, "\n")+"\n"), 0o644)
 }
 
@@ -580,8 +567,4 @@ func repoSourceDigest(moduleDir string, excludes ...string) (string, error) {
 		_, _ = io.WriteString(hash, entry.path+"\x00"+entry.value+"\n")
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func repoFeatureContains(features []string, want string) bool {
-	return slices.Contains(features, want)
 }

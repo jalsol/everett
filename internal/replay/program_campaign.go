@@ -9,7 +9,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
-	"sort"
+
 	"strconv"
 	"strings"
 	"time"
@@ -430,26 +430,8 @@ func decisionKey(decision testprotocol.Decision) string {
 }
 
 func programCoverage(decisions, coverage, faults map[string]bool, guidance map[string]programGuidanceState, seeds map[int64]bool) ProgramCoverage {
-	keys := func(set map[string]bool) []string {
-		values := make([]string, 0, len(set))
-		for value := range set {
-			values = append(values, value)
-		}
-		sort.Strings(values)
-		return values
-	}
-	seedValues := make([]int64, 0, len(seeds))
-	for seed := range seeds {
-		seedValues = append(seedValues, seed)
-	}
-	slices.Sort(seedValues)
-	guidanceNames := make([]string, 0, len(guidance))
-	for name := range guidance {
-		guidanceNames = append(guidanceNames, name)
-	}
-	sort.Strings(guidanceNames)
 	return ProgramCoverage{
-		InputDecisions: len(decisions), CoveragePoints: keys(coverage),
-		Faults: keys(faults), Guidance: guidanceNames, Seeds: seedValues,
+		InputDecisions: len(decisions), CoveragePoints: sortedKeys(coverage),
+		Faults: sortedKeys(faults), Guidance: sortedKeys(guidance), Seeds: sortedKeys(seeds),
 	}
 }

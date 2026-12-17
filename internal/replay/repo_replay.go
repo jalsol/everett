@@ -155,29 +155,9 @@ func repoReplayReport(repo *RepoArtifact, target RepoTarget, attempt repoAttempt
 		ID: target.ID, Origin: target.Origin, Package: target.Package, Name: target.Name,
 		Status: attempt.Status, Reason: attempt.Reason, Attempts: 1, Seeds: []int64{repo.Case.Seed},
 	}
-	state := &repoTargetState{
-		target: target, routes: make(map[string]*RepoRouteReport),
-	}
-	for _, route := range target.Routes {
-		packagePath := route.Package
-		if packagePath == "" {
-			packagePath = target.Package
-		}
-		state.routes[route.Pattern] = &RepoRouteReport{
-			Route: route.Pattern, Method: route.Method, Path: route.Path,
-			Package: packagePath, Target: target.ID,
-		}
-	}
-	// Reuse the campaign's route accounting for the single replay attempt.
-	updateRepoRoutes(state, attempt)
-	keys := make([]string, 0, len(state.routes))
-	for key := range state.routes {
-		keys = append(keys, key)
-	}
-	sortStrings(keys)
-	for _, key := range keys {
-		targetReport.Routes = append(targetReport.Routes, *state.routes[key])
-	}
+	state := repoTargetState{target: target, routes: routeReports(target)}
+	state.updateRoutes(attempt)
+	targetReport.Routes = state.sortedRoutes()
 	report.Targets = append(report.Targets, targetReport)
 	report.Routes = append(report.Routes, targetReport.Routes...)
 	if attempt.Reason != "" {
@@ -186,32 +166,4 @@ func repoReplayReport(repo *RepoArtifact, target RepoTarget, attempt repoAttempt
 		})
 	}
 	return report
-}
-
-func updateRepoRoutes(state *repoTargetState, attempt repoAttemptResult) {
-	for _, request := range attempt.Requests {
-		if request.Skipped {
-			continue
-		}
-		for _, route := range state.target.Routes {
-			if route.Method != "" && request.Method != route.Method {
-				continue
-			}
-			if repoPathMatchesPattern(route.Path, request.Path) {
-				state.routes[route.Pattern].Attempted++
-			}
-		}
-	}
-	for _, event := range attempt.Events {
-		if event.Kind != "entry" {
-			continue
-		}
-		if route, ok := state.routes[event.Route]; ok {
-			route.Reached++
-		}
-	}
-}
-
-func sortStrings(values []string) {
-	slices.Sort(values)
 }

@@ -130,3 +130,27 @@ func TestGenerateRepoComponentZeroAndBoundedValues(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoRouteAccounting(t *testing.T) {
+	target := RepoTarget{ID: "app", Package: "main", Routes: []RepoRoute{
+		{Pattern: "POST /items", Method: "POST", Path: "/items"},
+		{Pattern: "GET /items/{id}", Method: "GET", Path: "/items/{id}", Package: "api"},
+	}}
+	state := repoTargetState{target: target, routes: routeReports(target)}
+	state.updateRoutes(repoAttemptResult{
+		Requests: []RepoRequestResult{
+			{Method: "GET", Path: "/items/1"},
+			{Method: "GET", Path: "/items/2", Skipped: true},
+			{Method: "POST", Path: "/items/3"},
+			{Method: "POST", Path: "/items"},
+		},
+		Events: []RepoEvent{{Kind: "entry", Route: "GET /items/{id}"}, {Kind: "exit", Route: "GET /items/{id}"}},
+	})
+	want := []RepoRouteReport{
+		{Route: "GET /items/{id}", Method: "GET", Path: "/items/{id}", Package: "api", Target: "app", Attempted: 1, Reached: 1},
+		{Route: "POST /items", Method: "POST", Path: "/items", Package: "main", Target: "app", Attempted: 1},
+	}
+	if got := state.sortedRoutes(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("routes = %+v, want %+v", got, want)
+	}
+}
