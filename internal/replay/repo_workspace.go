@@ -177,7 +177,7 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 		SimulationOS string   `json:"simulation_os"`
 	}{Schema: 2, Features: features, SimulationOS: "linux"})
 	config = append(config, '\n')
-	if err := writeRepoFile(filepath.Join(root, "gosim.json"), config); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "gosim.json"), config, 0o644); err != nil {
 		return nil, err
 	}
 	if err := repoAppendGoSum(filepath.Join(root, "go.sum")); err != nil {

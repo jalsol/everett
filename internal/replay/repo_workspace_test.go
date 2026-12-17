@@ -111,6 +111,38 @@ func TestPrepareRepoWorkspaceRejectsEscapingLinks(t *testing.T) {
 	}
 }
 
+func TestPrepareRepoWorkspaceMergesExistingSimulatorConfig(t *testing.T) {
+	root := writeRepoTestModule(t)
+	original := "{\"schema\":2,\"features\":[\"rt\",\"fs\"],\"simulation_os\":\"linux\"}\n"
+	if err := os.WriteFile(filepath.Join(root, "gosim.json"), []byte(original), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	inventory, err := DiscoverRepository(context.Background(), "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := prepareRepoWorkspace(context.Background(), inventory, inventory.Targets, filepath.Join(root, ".gosim", "findings"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.close()
+	copied, err := os.ReadFile(filepath.Join(workspace.Root, "gosim.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(copied), `"features":["rt","fs","net"]`) {
+		t.Fatalf("copied config did not keep existing features: %s", copied)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "gosim.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != original {
+		t.Fatalf("original config changed:\n%s", after)
+	}
+}
+
 func TestPrepareRepoWorkspaceInstrumentsImportedRoutePackages(t *testing.T) {
 	root := t.TempDir()
 	write := func(path, text string) {
