@@ -15,6 +15,8 @@ import (
 func TestFuzzArgumentValidation(t *testing.T) {
 	for _, args := range [][]string{
 		{"fuzz"},
+		{"fuzz", "--test", "TestX", "--crash-deps", "example.org/storage"},
+		{"fuzz", "--test", "TestX", "--crash-points", "auto", "--crash-deps", "a,,b"},
 		{"fuzz", "--test", "TestX"},
 		{"fuzz", "--test", "TestX", "--runs", "0"},
 		{"fuzz", "--test", "TestX", "--crash-points", "auto", "--runs", "1"},

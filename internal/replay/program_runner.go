@@ -191,6 +191,7 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	}}, true)
 	program.Checksum = program.checksum()
 	identity := Identity{
+		CrashDeps:   w.dependencies,
 		TestID:      w.Target.Name,
 		BuildDigest: result.BuildDigest, SourceDigest: w.SourceDigest,
 		ReplayRevision: result.ReplayRevision,

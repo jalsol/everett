@@ -72,7 +72,7 @@ func compareProgramEvidence(discovery, replay ProgramResult) error {
 }
 
 func compatibleProgramIdentity(left, right Identity) bool {
-	return left.TestID == right.TestID && left.BuildDigest == right.BuildDigest &&
+	return slices.Equal(left.CrashDeps, right.CrashDeps) && left.TestID == right.TestID && left.BuildDigest == right.BuildDigest &&
 		(left.SourceDigest == "" || left.SourceDigest == right.SourceDigest) &&
 		left.ReplayRevision == right.ReplayRevision && left.Toolchain == right.Toolchain &&
 		left.Target == right.Target && slices.Equal(left.Features, right.Features) &&

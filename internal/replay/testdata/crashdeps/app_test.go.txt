@@ -1,0 +1,37 @@
+package app
+
+import (
+	"context"
+	"example.org/storage"
+	"github.com/jalsol/everett/scenario"
+	"github.com/neria-cloud/gosim"
+	"testing"
+)
+
+func TestStorage(t *testing.T) {
+	if !gosim.IsSim() {
+		t.Skip()
+	}
+	ready := make(chan error, 1)
+	auxiliary := scenario.Node{Name: "auxiliary", Run: func(ctx context.Context) error { ready <- storage.Commit(); <-ctx.Done(); return nil }}
+	done := make(chan error, 1)
+	node := scenario.Node{Name: "store", Run: func(ctx context.Context) error {
+		if err := <-ready; err != nil {
+			return err
+		}
+		done <- storage.Commit()
+		<-ctx.Done()
+		return nil
+	}, Recover: func(ctx context.Context, w *scenario.WorkloadContext, s scenario.CrashState) error {
+		w.Always("sentinel", !storage.Present())
+		return nil
+	}}
+	scenario.RunWorkload(t, scenario.Workload{Nodes: []scenario.Node{auxiliary, node}, Properties: []scenario.Property{{ID: "sentinel", Kind: scenario.Always}}, Run: func(ctx context.Context, w *scenario.WorkloadContext) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case e := <-done:
+			return e
+		}
+	}})
+}

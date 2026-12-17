@@ -51,18 +51,50 @@ func mutationName(info *types.Info, expr ast.Expr) string {
 	return ""
 }
 
-// Visit only typed files of the selected package and its in-module dependencies.
+// Visit typed files in the main module and selected private copies.
 // Test variants can share syntax trees, so plan all rewrites before publishing.
-func (w *repoWorkspace) instrument(ctx context.Context, target string) error {
+func (w *repoWorkspace) instrument(ctx context.Context, target string, paths ...string) error {
+	roots := map[string]string{}
+	if len(paths) > 0 {
+		if err := w.prepareDependencies(ctx, target, paths); err != nil {
+			return err
+		}
+		for _, path := range paths {
+			roots[path] = depRoot(w.Root, path)
+		}
+	}
+	loaded := map[string]bool{}
 	pkgs, err := packages.Load(&packages.Config{Context: ctx, Dir: w.Root, Env: w.Env, Tests: true, Mode: packages.LoadAllSyntax | packages.NeedModule}, target)
 	if err != nil {
 		return err
 	}
-	edits := map[string][]byte{}
+	type edit struct {
+		root string
+		data []byte
+	}
+	edits := map[string]edit{}
 	seen := map[string]bool{}
 	var failed error
 	packages.Visit(pkgs, func(p *packages.Package) bool {
-		if failed != nil || p.Module == nil || !p.Module.Main || p.PkgPath == hookPath || strings.HasPrefix(p.PkgPath, hookPath+"/") {
+		if failed != nil || p.Module == nil {
+			return false
+		}
+		root := w.Root
+		prefix := ""
+		if !p.Module.Main {
+			var selected bool
+			root, selected = roots[p.Module.Path]
+			if !selected {
+				return len(roots) > 0
+			}
+			if filepath.Clean(p.Module.Dir) != root {
+				failed = fmt.Errorf("instrument %s: unexpected module root %s", p.Module.Path, p.Module.Dir)
+				return false
+			}
+			loaded[p.Module.Path] = true
+			prefix = p.Module.Path + "/"
+		}
+		if p.PkgPath == hookPath || strings.HasPrefix(p.PkgPath, hookPath+"/") {
 			return false
 		}
 		if len(p.Errors) > 0 {
@@ -71,7 +103,14 @@ func (w *repoWorkspace) instrument(ctx context.Context, target string) error {
 		}
 		for _, file := range p.Syntax {
 			path := p.Fset.PositionFor(file.Pos(), false).Filename
-			if seen[path] || !repoWithin(w.Root, path) {
+			if !repoWithin(root, path) {
+				if prefix != "" {
+					failed = fmt.Errorf("instrument %s: source outside dependency copy: %s", p.Module.Path, path)
+					return false
+				}
+				continue
+			}
+			if seen[path] {
 				continue
 			}
 			seen[path] = true
@@ -100,7 +139,7 @@ func (w *repoWorkspace) instrument(ctx context.Context, target string) error {
 					return true
 				}
 				pos := p.Fset.PositionFor(call.Pos(), false)
-				site := fmt.Sprintf("%s:%d:%d", filepath.ToSlash(mustRel(w.Root, path)), pos.Line, pos.Column)
+				site := fmt.Sprintf("%s:%d:%d", prefix+filepath.ToSlash(mustRel(root, path)), pos.Line, pos.Column)
 				call.Fun = &ast.CallExpr{
 					Fun:  &ast.SelectorExpr{X: ast.NewIdent(alias), Sel: ast.NewIdent(name)},
 					Args: []ast.Expr{&ast.BasicLit{Kind: token.STRING, Value: strconv.Quote(site)}, call.Fun},
@@ -117,22 +156,30 @@ func (w *repoWorkspace) instrument(ctx context.Context, target string) error {
 				failed = err
 				return false
 			}
-			edits[path] = buf.Bytes()
+			edits[path] = edit{root, buf.Bytes()}
 		}
 		return true
 	}, nil)
 	if failed != nil {
 		return failed
 	}
+	for _, path := range paths {
+		if !loaded[path] {
+			return fmt.Errorf("instrument %s: missing prepared dependency", path)
+		}
+	}
 	if len(edits) == 0 {
 		return fmt.Errorf("no supported filesystem mutation calls found in %s", target)
 	}
-	for path, data := range edits {
+	for path, change := range edits {
 		real, err := filepath.EvalSymlinks(path)
-		if err != nil || !repoWithin(w.Root, real) {
+		if err != nil || !repoWithin(change.root, real) {
 			return fmt.Errorf("instrumentation outside prepared workspace: %s", path)
 		}
-		if err := os.WriteFile(path, data, 0644); err != nil {
+		if err := os.Chmod(path, 0600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, change.data, 0600); err != nil {
 			return err
 		}
 	}

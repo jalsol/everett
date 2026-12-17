@@ -256,7 +256,14 @@ crash points. Calls made during recovery are outside the discovery trace.
 #### Instrumentation limits
 
 Everett type-checks the selected package, its tests and their main-module
-dependencies in a temporary copy. It wraps direct calls to `os.Create`,
+dependencies in a temporary copy. To follow storage operations into other
+modules, use `--crash-points auto --crash-deps example.org/storage,example.org/wal`.
+Use exact module paths, including any major version suffix. Reachable
+packages from each selected module participate even through unselected
+wrappers. A site such as `example.org/storage/store.go:17:9` identifies
+the original call. Replay restores the selection from the finding.
+
+Everett wraps direct calls to `os.Create`,
 `os.WriteFile`, `os.Mkdir`, `os.Rename`, `os.Remove` and the `*os.File`
 methods `Write`, `WriteString`, `WriteAt`, `Sync` and `Truncate`. Successful
 calls count in observed order. Empty writes through file methods and failed
@@ -264,7 +271,7 @@ calls do not count. Each loop iteration can contribute a separate point.
 
 These are Go API boundaries. A call such as `os.WriteFile` contributes one
 point. Internal syscalls, interface dispatch, saved function values, method
-expressions, files excluded by the normal Go build and external dependencies
+expressions, files excluded by the normal Go build and unselected dependencies
 are outside coverage. Instrumentation changes scheduling. The calling
 goroutine waits at the hook after success, but other goroutines can advance
 before the supervisor stops the machine.

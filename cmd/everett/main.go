@@ -76,6 +76,7 @@ func dispatch(args []string) (replay.Summary, string) {
 		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and fresh input seed")
 		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "base input decision seed (default campaign seed)")
 		points := flags.String("crash-points", "", "auto to target filesystem calls")
+		deps := flags.String("crash-deps", "", "comma-separated external module paths for automatic crash points")
 		maxPoints := flags.Int("max-crash-points", 32, "maximum mutation occurrences per discovery")
 		maxStates := flags.Uint64("max-crash-states", 64, "maximum filesystem images per crash")
 		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
@@ -98,6 +99,16 @@ func dispatch(args []string) (replay.Summary, string) {
 		}
 		explicit := make(map[string]bool)
 		flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
+		if explicit["crash-deps"] {
+			if *points != "auto" {
+				return invalid(errors.New("--crash-deps requires --crash-points auto"))
+			}
+			paths, err := replay.ParseCrashDeps(*deps)
+			if err != nil {
+				return invalid(err)
+			}
+			program.CrashDeps = paths
+		}
 		if *points != "" {
 			if *points != "auto" || *test == "" || *faultProfilePath != "" {
 				return invalid(errors.New("--crash-points auto requires --test and no fault profile"))

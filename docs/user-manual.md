@@ -179,6 +179,26 @@ After the recorded prefix, spare runs start another discovery. A violation
 stops the search for confirmation. Missing points or a divergent execution
 prefix make the run incomplete.
 
+By default Everett instruments only the main module. If a storage library
+performs the writes, select its module explicitly. For example, if your
+workload imports a wrapper around `example.org/storage`, run
+
+```sh
+everett fuzz --test TestStorage --crash-points auto --crash-deps example.org/storage
+```
+
+Use comma-separated module paths as declared before any Go replacements.
+Each selected module must be reachable from the test. Selecting a wrapper
+does not select its dependencies. Everett and GoSim are reserved. Everett
+copies the selected sources into its temporary workspace and leaves your
+checkout and cached module sources unchanged. Only [supported direct calls](scenario-sdk.md#instrumentation-limits)
+contribute points. All modules share one discovery budget.
+
+Findings save the selection under `identity.crash_deps`. Run
+`everett replay --mode exact "$casefile"` without repeating the flag.
+Changed versions, replacement identities or compiled source contents can
+invalidate exact replay. Older findings retain local-only behavior.
+
 The default discovery limit is 32 points (1–256). The default image budget
 is 64 per point. The default run budget is the point limit plus one. At least
 two runs are required. Truncated discovery omits later points. Partial image

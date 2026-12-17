@@ -25,6 +25,7 @@ const (
 )
 
 type ProgramRequest struct {
+	CrashDeps    []string
 	Auto         *testprotocol.AutoPlan
 	Project      ProjectTest
 	CampaignSeed uint64

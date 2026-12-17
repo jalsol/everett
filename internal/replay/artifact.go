@@ -16,17 +16,24 @@ type ProjectTest struct {
 	Name    string `json:"name"`
 }
 
+type CrashDependency struct {
+	Path        string `json:"path"`
+	Version     string `json:"version"`
+	Replacement string `json:"replacement,omitempty"`
+}
+
 type Identity struct {
-	TestID         string   `json:"test_id"`
-	SourceDigest   string   `json:"source_digest,omitempty"`
-	BuildDigest    string   `json:"build_digest"`
-	ReplayRevision string   `json:"replay_revision"`
-	Toolchain      string   `json:"toolchain"`
-	Target         string   `json:"target"`
-	Features       []string `json:"features"`
-	FixtureDigest  string   `json:"fixture_digest"`
-	Seed           int64    `json:"seed"`
-	Trace          string   `json:"trace"`
+	CrashDeps      []CrashDependency `json:"crash_deps,omitempty"`
+	TestID         string            `json:"test_id"`
+	SourceDigest   string            `json:"source_digest,omitempty"`
+	BuildDigest    string            `json:"build_digest"`
+	ReplayRevision string            `json:"replay_revision"`
+	Toolchain      string            `json:"toolchain"`
+	Target         string            `json:"target"`
+	Features       []string          `json:"features"`
+	FixtureDigest  string            `json:"fixture_digest"`
+	Seed           int64             `json:"seed"`
+	Trace          string            `json:"trace"`
 }
 
 type Verdict struct {
@@ -63,6 +70,16 @@ func (a Artifact) validate() error {
 	}
 	if err := a.Program.validate(); err != nil {
 		return err
+	}
+	if len(a.Identity.CrashDeps) > 0 {
+		if a.Program.Auto == nil || a.Identity.SourceDigest == "" {
+			return fmt.Errorf("crash dependencies require automatic replay evidence and a source digest")
+		}
+		for i, dep := range a.Identity.CrashDeps {
+			if dep.Path == "" || dep.Version == "" || (i > 0 && a.Identity.CrashDeps[i-1].Path >= dep.Path) {
+				return fmt.Errorf("invalid or unordered crash dependency %q", dep.Path)
+			}
+		}
 	}
 	if a.Identity.TestID != a.Program.Test.Name || a.Identity.Seed != a.Program.Seed ||
 		a.Identity.Trace != programTrace || a.Identity.FixtureDigest != programFixtureDigest(a.Program.Test) {

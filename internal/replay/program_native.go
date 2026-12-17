@@ -71,7 +71,8 @@ func (id gosimIdentity) digest() (string, error) {
 }
 
 type programWorker struct {
-	Target ProjectTest
+	dependencies []CrashDependency
+	Target       ProjectTest
 	gosimWorker
 }
 

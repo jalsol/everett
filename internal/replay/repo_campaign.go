@@ -30,7 +30,7 @@ type TestReport struct {
 }
 
 func (s testSuite) worker(ctx context.Context, w *repoWorkspace, t ProjectTest) (*programWorker, error) {
-	worker := &programWorker{Target: t}
+	worker := &programWorker{Target: t, dependencies: w.dependencies}
 	worker.PackageDir = filepath.Join(w.Root, s.dirs[t.Package])
 	return worker, worker.resolve(ctx, t.Package, w.Root, w.Env)
 }
@@ -75,7 +75,7 @@ func RunRepository(ctx context.Context, r RepositoryRequest) (Summary, error) {
 		if len(suite.tests) != 1 {
 			return Summary{}, fmt.Errorf("automatic crash exploration requires a single named workload")
 		}
-		if err := w.instrument(ctx, suite.tests[0].Package); err != nil {
+		if err := w.instrument(ctx, suite.tests[0].Package, r.CrashDeps...); err != nil {
 			return Summary{}, err
 		}
 	}

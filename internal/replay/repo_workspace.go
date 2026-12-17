@@ -28,8 +28,10 @@ const (
 var repoGoSum string
 
 type repoWorkspace struct {
-	Root string
-	Env  []string
+	original     string
+	dependencies []CrashDependency
+	Root         string
+	Env          []string
 }
 
 var repoSkipDirectories = map[string]bool{
@@ -47,7 +49,7 @@ func prepareRepoWorkspace(ctx context.Context, moduleDir, output string) (*repoW
 			_ = os.RemoveAll(root)
 		}
 	}()
-	workspace := &repoWorkspace{Root: root}
+	workspace := &repoWorkspace{Root: root, original: moduleDir}
 	if err := repoCopyTree(moduleDir, root, output); err != nil {
 		return nil, err
 	}

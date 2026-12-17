@@ -1,0 +1,19 @@
+package storage
+
+import "os"
+
+func Commit() error {
+	f, e := os.OpenFile("tmp", os.O_CREATE|os.O_WRONLY, 0600)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	if _, e = f.Write([]byte("value")); e != nil {
+		return e
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	return os.Rename("tmp", "key")
+}
+func Present() bool { b, _ := os.ReadFile("key"); return string(b) == "value" }

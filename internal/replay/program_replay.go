@@ -42,9 +42,16 @@ func ReplayProgram(ctx context.Context, request Request) (Summary, error) {
 	}
 	defer workspace.close()
 	if artifact.Program.Auto != nil {
-		if err := workspace.instrument(ctx, target.Package); err != nil {
+		var paths []string
+		for _, dep := range artifact.Identity.CrashDeps {
+			paths = append(paths, dep.Path)
+		}
+		if err := workspace.instrument(ctx, target.Package, paths...); err != nil {
 			return Summary{}, err
 		}
+	}
+	if request.Mode == "exact" && !slices.Equal(workspace.dependencies, artifact.Identity.CrashDeps) {
+		return NewSummary("replay", 2, "crash dependency identity changed"), nil
 	}
 	worker, err := suite.worker(ctx, workspace, target)
 	if err != nil {
