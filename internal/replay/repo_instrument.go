@@ -42,27 +42,7 @@ func instrumentRepoFileMode(path string, routesOnly bool) error {
 	if err != nil {
 		return err
 	}
-	imports := make(map[string]string)
-	for _, spec := range file.Imports {
-		value, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			continue
-		}
-		alias := value
-		for index := len(alias) - 1; index >= 0; index-- {
-			if alias[index] == '/' {
-				alias = alias[index+1:]
-				break
-			}
-		}
-		if spec.Name != nil {
-			alias = spec.Name.Name
-		}
-		if alias == "_" || alias == "." {
-			continue
-		}
-		imports[alias] = value
-	}
+	imports := repoImports(file)
 	offset := func(position token.Pos) int { return fset.Position(position).Offset }
 	var edits []repoEdit
 	var httpAlias, logAlias, netAlias, osAlias string

@@ -3,9 +3,7 @@
 package replay
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 )
 
@@ -66,13 +64,5 @@ func saveRepoFinding(finding RepoFinding, directory string, number int) (Finding
 	if err != nil {
 		return report, err
 	}
-	if err := os.WriteFile(report.Artifact, data, 0o600); err != nil {
-		return report, err
-	}
-	report.Replay = []string{"everett", "replay", "--mode", "exact", report.Artifact}
-	evidence, err := json.MarshalIndent(finding, "", "  ")
-	if err != nil {
-		return report, err
-	}
-	return report, os.WriteFile(report.Evidence, evidence, 0o600)
+	return writeFinding(report, data, finding)
 }

@@ -31,8 +31,14 @@ import (
 	"net/http"
 )
 
+type earlier struct {
+	Old int `+"`json:\"name\"`"+`
+}
+
 type input struct {
-	Name string `+"`json:\"name\"`"+`
+	Name string `+"`json:\"name,omitempty\"`"+`
+	Ignored int `+"`json:\"-\"`"+`
+	Untagged string
 }
 
 func init() { panic("discovery must not execute initializers") }
@@ -126,7 +132,8 @@ func TestDiscoverRepositoryClassifiesAndStaysDeterministic(t *testing.T) {
 			if len(target.QueryKeys) != 2 || target.QueryKeys[0] != "limit" || target.QueryKeys[1] != "q" {
 				t.Fatalf("query keys: %+v", target.QueryKeys)
 			}
-			if len(target.BodyFields) != 1 || target.BodyFields[0].Name != "name" {
+			if len(target.BodyFields) != 1 || target.BodyFields[0].Name != "name" ||
+				target.BodyFields[0].GoName != "Name" || !target.BodyFields[0].OmitEmpty {
 				t.Fatalf("body fields: %+v", target.BodyFields)
 			}
 		case RepoComponent:

@@ -81,9 +81,12 @@ func (id gosimIdentity) digest() (string, error) {
 }
 
 type programWorker struct {
-	Target     ProjectTest
+	Target ProjectTest
+	gosimWorker
+}
+
+type gosimWorker struct {
 	PackageDir string
-	ModuleDir  string
 	Binary     string
 	Identity   gosimIdentity
 	Digest     string
@@ -122,24 +125,10 @@ func prepareProgramWorker(ctx context.Context, target ProjectTest) (*programWork
 		return nil, fmt.Errorf("test %s in package %s: %w", target.Name, pkg.ImportPath, err)
 	}
 	target.Package = pkg.ImportPath
-	worker := &programWorker{Target: target, PackageDir: pkg.Dir, ModuleDir: pkg.Module.Dir}
-	if err := worker.lookupTest(ctx); err != nil {
-		if !isGosimCacheMiss(err) {
-			return nil, err
-		}
-		build := newCommand(ctx, "go", "tool", "gosim", "build-tests", target.Package)
-		build.Dir = worker.ModuleDir
-		var output limitedTestLog
-		build.Stdout, build.Stderr = &output, &output
-		if err := build.Run(); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fmt.Errorf("build GoSim worker for %s: %w: %s", target.Package, err, strings.TrimSpace(output.String()))
-		}
-		if err := worker.lookupTest(ctx); err != nil {
-			return nil, err
-		}
+	worker := &programWorker{Target: target}
+	worker.PackageDir = pkg.Dir
+	if err := worker.resolve(ctx, target.Package, pkg.Module.Dir, nil); err != nil {
+		return nil, err
 	}
 	return worker, nil
 }
@@ -225,9 +214,28 @@ func findTestFunction(packageDir, name string) error {
 	return fmt.Errorf("%q was not found; add a top-level test or check --test", name)
 }
 
-func (w *programWorker) lookupTest(ctx context.Context) error {
-	lookup := newCommand(ctx, "go", "tool", "gosim", "lookup-test", w.Target.Package)
-	lookup.Dir = w.ModuleDir
+// resolve builds only on a cache miss. A nil environment inherits the caller's.
+func (w *gosimWorker) resolve(ctx context.Context, pkg, dir string, env []string) error {
+	err := w.lookup(ctx, pkg, dir, env)
+	if err == nil || !isGosimCacheMiss(err) {
+		return err
+	}
+	build := newCommand(ctx, "go", "tool", "gosim", "build-tests", pkg)
+	build.Dir, build.Env = dir, env
+	var output limitedTestLog
+	build.Stdout, build.Stderr = &output, &output
+	if err := build.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("build GoSim worker for %s: %w: %s", pkg, err, strings.TrimSpace(output.String()))
+	}
+	return w.lookup(ctx, pkg, dir, env)
+}
+
+func (w *gosimWorker) lookup(ctx context.Context, pkg, dir string, env []string) error {
+	lookup := newCommand(ctx, "go", "tool", "gosim", "lookup-test", pkg)
+	lookup.Dir, lookup.Env = dir, env
 	var output, diagnostics limitedTestLog
 	lookup.Stdout, lookup.Stderr = &output, &diagnostics
 	if err := lookup.Run(); err != nil {
@@ -238,7 +246,7 @@ func (w *programWorker) lookupTest(ctx context.Context) error {
 		if message == "" {
 			message = strings.TrimSpace(output.String())
 		}
-		return fmt.Errorf("look up GoSim worker for %s: %w: %s", w.Target.Package, err, message)
+		return fmt.Errorf("look up GoSim worker for %s: %w: %s", pkg, err, message)
 	}
 	var result struct {
 		Binary   string
@@ -249,7 +257,7 @@ func (w *programWorker) lookupTest(ctx context.Context) error {
 		return fmt.Errorf("decode GoSim worker lookup: %w: %s", err, strings.TrimSpace(output.String()))
 	}
 	if result.Binary == "" || result.Identity.Schema != 2 || result.Identity.Toolchain == "" || len(result.Identity.Features) == 0 {
-		return fmt.Errorf("GoSim worker lookup for %s returned an incomplete identity", w.Target.Package)
+		return fmt.Errorf("GoSim worker lookup for %s returned an incomplete identity", pkg)
 	}
 	digest, err := result.Identity.digest()
 	if err != nil {

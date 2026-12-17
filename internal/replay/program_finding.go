@@ -121,12 +121,15 @@ func saveProgramFinding(finding ProgramFinding, directory string, number int) (F
 	}
 	base := filepath.Join(directory, fmt.Sprintf("finding-%d", number))
 	report.Evidence = base + "-evidence.json"
-	artifact := finding.Discovery
-	data, err := artifact.encode()
+	data, err := finding.Discovery.encode()
 	if err != nil {
 		return report, err
 	}
 	report.Artifact = base + ".json"
+	return writeFinding(report, data, finding)
+}
+
+func writeFinding(report FindingReport, data []byte, finding any) (FindingReport, error) {
 	if err := os.WriteFile(report.Artifact, data, 0o600); err != nil {
 		return report, err
 	}

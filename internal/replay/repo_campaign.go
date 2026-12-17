@@ -644,18 +644,6 @@ func repoPathMatchesPattern(pattern, path string) bool {
 	return len(patternSegments) == len(pathSegments)
 }
 
-// repoRequestPattern is retained for tests that inspect the request shape.
-func repoRequestPattern(request RepositoryRequest) RepositoryRequest {
-	request.Pattern = strings.TrimSpace(request.Pattern)
-	if request.Policy == "" {
-		request.Policy = Guided
-	}
-	if request.Output == "" {
-		request.Output = ".gosim/findings"
-	}
-	return request
-}
-
 // Keep empty sets as JSON arrays in coverage reports.
 func sortedKeys[K cmp.Ordered, V any](values map[K]V) []K {
 	keys := make([]K, 0, len(values))

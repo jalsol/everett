@@ -19,12 +19,8 @@ import (
 const repoRunWallLimit = 5 * time.Second
 
 type repoWorker struct {
-	Package    string
-	PackageDir string
-	ModuleDir  string
-	Binary     string
-	Identity   gosimIdentity
-	Digest     string
+	Package string
+	gosimWorker
 }
 
 // prepareRepoWorker resolves a GoSim test worker for one package in the copy.
@@ -37,63 +33,12 @@ func prepareRepoWorker(ctx context.Context, workspace *repoWorkspace, packagePat
 	if err != nil {
 		return nil, err
 	}
-	packageDir := filepath.Join(workspace.Root, relative)
-	worker := &repoWorker{Package: packagePath, PackageDir: packageDir, ModuleDir: workspace.Root}
-	if err := worker.lookup(ctx); err != nil {
-		if !isGosimCacheMiss(err) {
-			return nil, err
-		}
-		build := newCommand(ctx, "go", "tool", "gosim", "build-tests", packagePath)
-		build.Dir = workspace.Root
-		build.Env = repoEnvironment()
-		var output limitedTestLog
-		build.Stdout, build.Stderr = &output, &output
-		if err := build.Run(); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, fmt.Errorf("build GoSim worker for %s: %w: %s", packagePath, err, strings.TrimSpace(output.String()))
-		}
-		if err := worker.lookup(ctx); err != nil {
-			return nil, err
-		}
+	worker := &repoWorker{Package: packagePath}
+	worker.PackageDir = filepath.Join(workspace.Root, relative)
+	if err := worker.resolve(ctx, packagePath, workspace.Root, repoEnvironment()); err != nil {
+		return nil, err
 	}
 	return worker, nil
-}
-
-func (w *repoWorker) lookup(ctx context.Context) error {
-	lookup := newCommand(ctx, "go", "tool", "gosim", "lookup-test", w.Package)
-	lookup.Dir = w.ModuleDir
-	lookup.Env = repoEnvironment()
-	var output, diagnostics limitedTestLog
-	lookup.Stdout, lookup.Stderr = &output, &diagnostics
-	if err := lookup.Run(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		message := strings.TrimSpace(diagnostics.String())
-		if message == "" {
-			message = strings.TrimSpace(output.String())
-		}
-		return fmt.Errorf("look up GoSim worker for %s: %w: %s", w.Package, err, message)
-	}
-	var result struct {
-		Binary   string
-		Sources  map[string]string
-		Identity gosimIdentity
-	}
-	if err := json.Unmarshal([]byte(output.String()), &result); err != nil {
-		return fmt.Errorf("decode GoSim worker lookup: %w: %s", err, strings.TrimSpace(output.String()))
-	}
-	if result.Binary == "" || result.Identity.Schema != 2 || result.Identity.Toolchain == "" || len(result.Identity.Features) == 0 {
-		return fmt.Errorf("GoSim worker lookup for %s returned an incomplete identity", w.Package)
-	}
-	digest, err := result.Identity.digest()
-	if err != nil {
-		return err
-	}
-	w.Binary, w.Identity, w.Digest = result.Binary, result.Identity, digest
-	return nil
 }
 
 type repoRunOutcome struct {

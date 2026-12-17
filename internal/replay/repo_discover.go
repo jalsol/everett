@@ -47,13 +47,7 @@ type repoParsedFile struct {
 	fset        *token.FileSet
 }
 
-type repoTypeDecl struct {
-	expr ast.Expr
-}
-
-type repoTypeResolver struct {
-	decls map[string]repoTypeDecl
-}
+type repoTypeResolver map[string]ast.Expr
 
 type repoDiscoveryPackage struct {
 	pkg         RepoPackage
@@ -227,36 +221,32 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 		goFiles := append(append([]string(nil), pkg.GoFiles...), pkg.CgoFiles...)
 		sourceFiles := parseRepoFiles(dir, moduleDir, goFiles, fset, addGap, pkg.ImportPath)
 		testFiles := parseRepoFiles(dir, moduleDir, append(append([]string(nil), pkg.TestGoFiles...), pkg.XTestGoFiles...), fset, addGap, pkg.ImportPath)
-		resolver := &repoTypeResolver{decls: make(map[string]repoTypeDecl)}
+		resolver := make(repoTypeResolver)
+		var structs []*ast.StructType
+		hasMain := false
 		for _, file := range sourceFiles {
 			for _, declaration := range file.file.Decls {
-				gen, ok := declaration.(*ast.GenDecl)
-				if !ok {
-					continue
-				}
-				for _, spec := range gen.Specs {
-					typeSpec, ok := spec.(*ast.TypeSpec)
-					if !ok || typeSpec.Assign.IsValid() {
-						if ok {
-							resolver.decls[typeSpec.Name.Name] = repoTypeDecl{expr: typeSpec.Type}
-						}
-						continue
+				switch decl := declaration.(type) {
+				case *ast.FuncDecl:
+					if decl.Recv == nil && decl.Name.Name == "main" {
+						hasMain = true
 					}
-					resolver.decls[typeSpec.Name.Name] = repoTypeDecl{expr: typeSpec.Type}
+				case *ast.GenDecl:
+					for _, spec := range decl.Specs {
+						typ, ok := spec.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						resolver[typ.Name.Name] = typ.Type
+						if st, ok := typ.Type.(*ast.StructType); ok {
+							structs = append(structs, st)
+						}
+					}
 				}
 			}
 		}
 		queryKeys := discoverRepoQueryKeys(sourceFiles)
-		bodyFields := discoverRepoBodyFields(sourceFiles, resolver)
-		hasMain := false
-		for _, file := range sourceFiles {
-			for _, declaration := range file.file.Decls {
-				function, ok := declaration.(*ast.FuncDecl)
-				if ok && function.Recv == nil && function.Name.Name == "main" {
-					hasMain = true
-				}
-			}
-		}
+		bodyFields := resolver.bodyFields(structs)
 		listedPackages = append(listedPackages, repoDiscoveryPackage{
 			pkg: record, sourceFiles: sourceFiles, queryKeys: queryKeys,
 			bodyFields: bodyFields, hasMain: hasMain && !pkg.DepOnly,
@@ -451,6 +441,28 @@ func repoWithin(root, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func repoImports(file *ast.File) map[string]string {
+	imports := make(map[string]string)
+	for _, spec := range file.Imports {
+		value, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		alias := value
+		if index := strings.LastIndex(alias, "/"); index >= 0 {
+			alias = alias[index+1:]
+		}
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		if alias == "_" || alias == "." {
+			continue
+		}
+		imports[alias] = value
+	}
+	return imports
+}
+
 func parseRepoFiles(dir, moduleDir string, names []string, fset *token.FileSet, addGap func(RepoGap), importPath string) []repoParsedFile {
 	var files []repoParsedFile
 	for _, name := range names {
@@ -464,24 +476,7 @@ func parseRepoFiles(dir, moduleDir string, names []string, fset *token.FileSet, 
 		if err != nil {
 			rel = filepath.Base(path)
 		}
-		imports := make(map[string]string)
-		for _, spec := range file.Imports {
-			value, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				continue
-			}
-			alias := value
-			if index := strings.LastIndex(alias, "/"); index >= 0 {
-				alias = alias[index+1:]
-			}
-			if spec.Name != nil {
-				alias = spec.Name.Name
-			}
-			if alias == "_" || alias == "." {
-				continue
-			}
-			imports[alias] = value
-		}
+		imports := repoImports(file)
 		files = append(files, repoParsedFile{path: path, rel: rel, packagePath: importPath, file: file, imports: imports, fset: fset})
 	}
 	return files
@@ -535,15 +530,7 @@ func repoPatternLiteral(call *ast.CallExpr) (string, bool) {
 	if len(call.Args) == 0 {
 		return "", false
 	}
-	literal, ok := call.Args[0].(*ast.BasicLit)
-	if !ok || literal.Kind != token.STRING {
-		return "", false
-	}
-	value, err := strconv.Unquote(literal.Value)
-	if err != nil {
-		return "", false
-	}
-	return value, true
+	return repoStringLiteral(call.Args[0])
 }
 
 func repoStringLiteral(expr ast.Expr) (string, bool) {
@@ -771,80 +758,52 @@ func discoverRepoQueryKeys(files []repoParsedFile) []string {
 	return sortedKeys(keys)
 }
 
-func discoverRepoBodyFields(files []repoParsedFile, resolver *repoTypeResolver) []RepoField {
-	fields := make(map[string]RepoField)
-	for _, file := range files {
-		for _, declaration := range file.file.Decls {
-			gen, ok := declaration.(*ast.GenDecl)
-			if !ok {
+// Scan structs in source order so later fields with the same JSON name win.
+func (r repoTypeResolver) bodyFields(structs []*ast.StructType) []RepoField {
+	var fields []RepoField
+	for _, st := range structs {
+		for _, field := range st.Fields.List {
+			tag := repoJSONTag(field)
+			if len(field.Names) == 0 || tag == "" || tag == "-" || strings.HasPrefix(tag, "-,") {
 				continue
 			}
-			for _, spec := range gen.Specs {
-				typeSpec, ok := spec.(*ast.TypeSpec)
-				if !ok {
-					continue
-				}
-				structType, ok := typeSpec.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				hasTag := false
-				for _, field := range structType.Fields.List {
-					if field.Tag != nil {
-						hasTag = true
-					}
-				}
-				if !hasTag {
-					continue
-				}
-				for _, field := range structType.Fields.List {
-					if len(field.Names) == 0 || field.Tag == nil {
-						continue
-					}
-					raw, err := strconv.Unquote(field.Tag.Value)
-					if err != nil {
-						continue
-					}
-					jsonTag := reflect.StructTag(raw).Get("json")
-					if jsonTag == "" {
-						continue
-					}
-					parts := strings.Split(jsonTag, ",")
-					jsonName := parts[0]
-					if jsonName == "-" {
-						continue
-					}
-					omitEmpty := false
-					for _, option := range parts[1:] {
-						if option == "omitempty" {
-							omitEmpty = true
-						}
-					}
-					typ, err := resolver.resolve(field.Type, nil)
-					if err != nil {
-						continue
-					}
-					for _, name := range field.Names {
-						if !ast.IsExported(name.Name) {
-							continue
-						}
-						jsonFieldName := jsonName
-						if jsonFieldName == "" {
-							jsonFieldName = name.Name
-						}
-						fields[jsonFieldName] = RepoField{
-							Name: jsonFieldName, GoName: name.Name, Type: typ, OmitEmpty: omitEmpty,
-						}
-					}
-				}
+			typ, err := r.resolve(field.Type, nil)
+			if err == nil {
+				fields = appendRepoFields(fields, field, typ, tag)
 			}
 		}
 	}
-	result := make([]RepoField, 0, len(fields))
-	for _, field := range fields {
-		result = append(result, field)
+	return mergeRepoFields(fields)
+}
+
+func repoJSONTag(field *ast.Field) string {
+	if field.Tag == nil {
+		return ""
 	}
-	return sortRepoFields(result)
+	raw, err := strconv.Unquote(field.Tag.Value)
+	if err != nil {
+		return ""
+	}
+	return reflect.StructTag(raw).Get("json")
+}
+
+func appendRepoFields(fields []RepoField, field *ast.Field, typ RepoType, tag string) []RepoField {
+	parts := strings.Split(tag, ",")
+	if parts[0] == "-" {
+		return fields
+	}
+	omitEmpty := slices.Contains(parts[1:], "omitempty")
+	for _, name := range field.Names {
+		if !ast.IsExported(name.Name) {
+			continue
+		}
+		fieldName := parts[0]
+		if fieldName == "" {
+			fieldName = name.Name
+		}
+		fields = append(fields, RepoField{Name: fieldName, GoName: name.Name, Type: typ, OmitEmpty: omitEmpty})
+	}
+	return fields
 }
 
 func sortRepoFields(fields []RepoField) []RepoField {
@@ -864,7 +823,7 @@ func mergeRepoFields(fields []RepoField) []RepoField {
 	return sortRepoFields(result)
 }
 
-func (r *repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoType, error) {
+func (r repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoType, error) {
 	if seen == nil {
 		seen = make(map[string]bool)
 	}
@@ -906,7 +865,7 @@ func (r *repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoTyp
 		case "complex64", "complex128":
 			return RepoType{}, fmt.Errorf("complex type %s is not supported", value.Name)
 		}
-		declaration, ok := r.decls[value.Name]
+		declaration, ok := r[value.Name]
 		if !ok {
 			return RepoType{}, fmt.Errorf("unresolved type %s", value.Name)
 		}
@@ -914,7 +873,7 @@ func (r *repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoTyp
 			return RepoType{}, fmt.Errorf("recursive type %s is not supported", value.Name)
 		}
 		seen[value.Name] = true
-		resolved, err := r.resolve(declaration.expr, seen)
+		resolved, err := r.resolve(declaration, seen)
 		delete(seen, value.Name)
 		if err != nil {
 			return RepoType{}, err
@@ -951,35 +910,7 @@ func (r *repoTypeResolver) resolve(expr ast.Expr, seen map[string]bool) (RepoTyp
 			if err != nil {
 				return RepoType{}, err
 			}
-			jsonName := ""
-			omitEmpty := false
-			if field.Tag != nil {
-				if raw, err := strconv.Unquote(field.Tag.Value); err == nil {
-					jsonTag := reflect.StructTag(raw).Get("json")
-					if jsonTag != "" {
-						parts := strings.Split(jsonTag, ",")
-						jsonName = parts[0]
-						if jsonName == "-" {
-							continue
-						}
-						for _, option := range parts[1:] {
-							if option == "omitempty" {
-								omitEmpty = true
-							}
-						}
-					}
-				}
-			}
-			for _, name := range field.Names {
-				if !ast.IsExported(name.Name) {
-					continue
-				}
-				fieldName := jsonName
-				if fieldName == "" {
-					fieldName = name.Name
-				}
-				fields = append(fields, RepoField{Name: fieldName, GoName: name.Name, Type: typ, OmitEmpty: omitEmpty})
-			}
+			fields = appendRepoFields(fields, field, typ, repoJSONTag(field))
 		}
 		sortRepoFields(fields)
 		return RepoType{Kind: "struct", Fields: fields}, nil
