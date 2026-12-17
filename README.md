@@ -1,5 +1,7 @@
 # Everett
 
+*Many worlds. One binary.*
+
 Everett runs Go tests under a simulated scheduler and saves failures you can replay.
 An ordinary test supplies operations and assertions. A scenario workload can also
 request inputs, report coverage and check application properties.
