@@ -252,3 +252,28 @@ func TestCrashCheckValidation(t *testing.T) {
 		t.Fatal("state without checkpoint")
 	}
 }
+
+func TestAutoEvidenceValidation(t *testing.T) {
+	plan := AutoPlan{Target: 1, MaxPoints: 3, MaxStates: 4}
+	req := WorkloadRequest{Version: WorkloadVersion, Mode: ModeSearch, Test: "TestAuto", Features: []string{"rt"}, Auto: &plan}
+	if req.Validate() == nil {
+		t.Fatal("accepted missing fs")
+	}
+	req.Features = append(req.Features, "fs")
+	if err := req.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	resp := WorkloadResponse{Version: WorkloadVersion, Test: req.Test,
+		Auto: &AutoTrace{Plan: plan, Points: []Mutation{{Node: "db", Operation: "Sync", Site: "db.go:3:1"}}}}
+	if resp.Validate() == nil {
+		t.Fatal("accepted target without checkpoint")
+	}
+	resp.CrashChecks = []CrashCheck{{Node: "db", Checked: 1, MaxStates: 4, Exhausted: true}}
+	if err := resp.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	resp.Auto.Points[0].Node = "other"
+	if resp.Validate() == nil {
+		t.Fatal("accepted wrong node")
+	}
+}

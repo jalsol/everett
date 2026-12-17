@@ -82,6 +82,7 @@ func compatibleProgramIdentity(left, right Identity) bool {
 
 func programReplayRequest(discovery ProgramResult) testprotocol.WorkloadRequest {
 	return testprotocol.WorkloadRequest{
+		Auto:         autoPlan(discovery.Program.Auto),
 		Version:      testprotocol.WorkloadVersion,
 		Test:         discovery.Program.Test.Name,
 		Seed:         discovery.Program.Seed,

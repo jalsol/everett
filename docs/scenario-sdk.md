@@ -222,3 +222,49 @@ and can check a different number of images. A previously violated recovery
 property must run on every checked image at the corresponding checkpoint.
 State numbers are local to one enumeration, so avoid using them as durable
 identifiers across builds.
+
+### Explore crash points automatically
+
+Use this checkout's SDK and CLI together. Define a long-running `Node.Run`
+and give the node a `Recover` callback. Everett runs the callback on a fresh
+machine for each restored image of that node. Read the actual value from the
+restored disk and compare it with what the surviving client knows.
+
+```go
+node.Recover = func(ctx context.Context, w *scenario.WorkloadContext, state scenario.CrashState) error {
+    data, err := os.ReadFile("key")
+    if err != nil && !errors.Is(err, os.ErrNotExist) {
+        return err
+    }
+    w.Always("acknowledged-write-survives", !acknowledged || string(data) == "value")
+    return nil
+}
+```
+
+During discovery, `Workload.Run` should wait for the operations of interest
+to finish. During targeted runs, Everett stops the selected node and cancels
+the driver's context. Select on `ctx.Done()` when waiting for a response
+and return `ctx.Err()` on cancellation. Everett waits for the driver to
+return before running recovery. A driver that keeps waiting for the crashed
+node can time out. Do not share locks with the client that could be held
+across a crash. See the [complete workload](../examples/durability/auto_test.go).
+
+Enable `rt` and `fs`. Select a single named test and omit fault profiles
+and explicit `CheckCrashStates` calls. Only nodes with `Recover` contribute
+crash points. Calls made during recovery are outside the discovery trace.
+
+#### Instrumentation limits
+
+Everett type-checks the selected package, its tests and their main-module
+dependencies in a temporary copy. It wraps direct calls to `os.Create`,
+`os.WriteFile`, `os.Mkdir`, `os.Rename`, `os.Remove` and the `*os.File`
+methods `Write`, `WriteString`, `WriteAt`, `Sync` and `Truncate`. Successful
+calls count in observed order. Empty writes through file methods and failed
+calls do not count. Each loop iteration can contribute a separate point.
+
+These are Go API boundaries. A call such as `os.WriteFile` contributes one
+point. Internal syscalls, interface dispatch, saved function values, method
+expressions, files excluded by the normal Go build and external dependencies
+are outside coverage. Instrumentation changes scheduling. The calling
+goroutine waits at the hook after success, but other goroutines can advance
+before the supervisor stops the machine.

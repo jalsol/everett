@@ -34,6 +34,16 @@ type recoveryRun struct {
 // for property violations. Returning an error makes the run incomplete.
 func (w *WorkloadContext) CheckCrashStates(node string, opts CrashOptions, check func(context.Context, CrashState) error) (report CrashReport, err error) {
 	r := w.run
+	if r.auto != nil {
+		err = errors.New("explicit and automatic checkpoints cannot be combined")
+		r.setInvalid("%v", err)
+		return report, err
+	}
+	return w.checkCrashStates(node, opts, check)
+}
+
+func (w *WorkloadContext) checkCrashStates(node string, opts CrashOptions, check func(context.Context, CrashState) error) (report CrashReport, err error) {
+	r := w.run
 	report = CrashReport{Node: node, MaxStates: opts.MaxStates}
 	defer func() {
 		if err != nil {

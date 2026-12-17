@@ -164,3 +164,31 @@ lost acknowledged write, exact replay and a fix verified by regression replay.
 | A named workload fails to build | Check the GoSim tool dependency, `gosim.json` and C compiler. Run `go mod download all` before switching to `GOPROXY=off`. |
 | A finding stays unconfirmed | Check the remaining run budget, worker errors and whether both reruns produced the same failure. |
 | Replay rejects a file | Pass the finding JSON, keep its companion file and check whether the original source has changed. |
+
+## Automatic crash exploration
+
+```sh
+everett fuzz --test TestAutomaticRecovery --crash-points auto \
+  --max-crash-points 32 --max-crash-states 64 --runs 33 --format text
+```
+
+Use a [recovery-enabled workload](scenario-sdk.md#explore-crash-points-automatically).
+One run discovers eligible calls. Each subsequent run reuses the seed and
+input decisions to target the next occurrence and enumerate disk images.
+After the recorded prefix, spare runs start another discovery. A violation
+stops the search for confirmation. Missing points or a divergent execution
+prefix make the run incomplete.
+
+The default discovery limit is 32 points (1–256). The default image budget
+is 64 per point. The default run budget is the point limit plus one. At least
+two runs are required. Truncated discovery omits later points. Partial image
+coverage applies to one crash only. The report's remaining count covers
+recorded points pending in the current discovery.
+
+The finding stores the selected occurrence and ordered source sites under
+`program.auto`. Replay automatically rebuilds the instrumentation. Exact
+replay checks the whole recorded prefix and recovery evidence. Regression
+allows moved source lines but requires the same ordered node names and
+operation kinds through the selected occurrence. Repeated calls of the same
+kind are matched by order. A change that inserts a different operation before
+the target may require a fresh search.

@@ -37,6 +37,8 @@ type Node struct {
 	Name    string
 	Address string
 	Run     func(context.Context) error
+	// Recover checks each restored image when automatic crash points are enabled.
+	Recover func(context.Context, *WorkloadContext, CrashState) error
 }
 
 // Workload is an ordinary Go program evaluated under Everett or plain go test.
@@ -122,6 +124,7 @@ type WorkloadContext struct {
 type workloadRun struct {
 	mu          sync.Mutex
 	recovery    recoveryRun
+	auto        *autoDriver
 	catalog     []Property
 	properties  map[string]PropertyKind
 	evaluations []AssertionEvaluation

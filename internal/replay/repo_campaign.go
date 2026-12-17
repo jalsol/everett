@@ -4,6 +4,7 @@ package replay
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"time"
 )
@@ -70,6 +71,14 @@ func RunRepository(ctx context.Context, r RepositoryRequest) (Summary, error) {
 		return Summary{}, err
 	}
 	defer w.close()
+	if r.Auto != nil {
+		if len(suite.tests) != 1 {
+			return Summary{}, fmt.Errorf("automatic crash exploration requires a single named workload")
+		}
+		if err := w.instrument(ctx, suite.tests[0].Package); err != nil {
+			return Summary{}, err
+		}
+	}
 	turns := prepareTurns(ctx, suite, w, r, report)
 	ctx, cancel := context.WithTimeout(parent, r.WallTime)
 	defer cancel()

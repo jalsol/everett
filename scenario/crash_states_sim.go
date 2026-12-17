@@ -21,11 +21,15 @@ func (r *recoveryRun) currentState() CrashState {
 
 func (r *workloadRun) enumerateCrashStates(number uint64, report *CrashReport, check func(context.Context, CrashState) error) (err error) {
 	node := r.recovery.nodes.nodes[report.Node]
-	if node == nil || node.down {
+	if node == nil || node.down && r.auto == nil {
 		return fmt.Errorf("node %q is not running", report.Node)
 	}
-	if err := node.terminate("checkpoint"); err != nil {
-		return err
+	if r.auto == nil {
+		if err := node.terminate("checkpoint"); err != nil {
+			return err
+		}
+	} else if !node.down {
+		return errors.New("automatic crash did not stop target")
 	}
 	it, err := simfs.CrashStates(node.machine, simfs.EnumerateOptions{MaxStates: report.MaxStates})
 	if err != nil {

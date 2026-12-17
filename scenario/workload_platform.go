@@ -73,6 +73,10 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		}
 	}
 	if response.Invalid == "" {
+		if request.Auto != nil {
+			run.auto = newAutoDriver(*request.Auto)
+			response.Auto = &run.auto.trace
+		}
 		nodes, err := startWorkloadNodes(ctx, workload.Nodes, request.Features, run)
 		if err != nil {
 			response.Invalid = err.Error()
@@ -84,7 +88,12 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 				run.faults.start()
 			}
 			workloadContext := &WorkloadContext{run: run}
-			runErr := workload.Run(ctx, workloadContext)
+			var runErr error
+			if run.auto != nil {
+				runErr = run.auto.execute(ctx, workloadContext, workload)
+			} else {
+				runErr = workload.Run(ctx, workloadContext)
+			}
 			if run.faults != nil {
 				run.faults.stop()
 			}

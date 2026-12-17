@@ -75,6 +75,9 @@ func dispatch(args []string) (replay.Summary, string) {
 		flags.DurationVar(&program.WallTime, "wall", defaultWall, "maximum campaign time")
 		flags.Uint64Var(&program.CampaignSeed, "campaign-seed", 1, "host policy and fresh input seed")
 		flags.Uint64Var(&program.InputSeed, "input-seed", 0, "base input decision seed (default campaign seed)")
+		points := flags.String("crash-points", "", "auto to target filesystem calls")
+		maxPoints := flags.Int("max-crash-points", 32, "maximum mutation occurrences per discovery")
+		maxStates := flags.Uint64("max-crash-states", 64, "maximum filesystem images per crash")
 		faultProfilePath := flags.String("fault-profile", "", "JSON fault profile file")
 		positionals, err := parseInterspersed(flags, args[1:])
 		if err != nil {
@@ -95,7 +98,27 @@ func dispatch(args []string) (replay.Summary, string) {
 		}
 		explicit := make(map[string]bool)
 		flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
-		if pattern != "" {
+		if *points != "" {
+			if *points != "auto" || *test == "" || *faultProfilePath != "" {
+				return invalid(errors.New("--crash-points auto requires --test and no fault profile"))
+			}
+			program.Auto = &testprotocol.AutoPlan{MaxPoints: *maxPoints, MaxStates: *maxStates}
+			if err := program.Auto.Validate(); err != nil {
+				return invalid(err)
+			}
+			if !explicit["runs"] {
+				program.Runs = *maxPoints + 1
+			}
+			if !explicit["wall"] {
+				program.WallTime = repositoryDefaultWall
+			}
+			if program.Runs < 2 {
+				return invalid(errors.New("automatic exploration needs at least two runs for discovery and recovery"))
+			}
+		} else if explicit["max-crash-points"] || explicit["max-crash-states"] {
+			return invalid(errors.New("crash limits require --crash-points auto"))
+		}
+		if pattern != "" && program.Auto == nil {
 			if !explicit["runs"] {
 				program.Runs = repositoryDefaultRuns
 			}

@@ -164,7 +164,11 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	if response.Invalid != "" {
 		return ProgramResult{}, fmt.Errorf("incomplete worker run: %s", response.Invalid)
 	}
+	if request.Auto != nil && (response.Auto == nil || response.Auto.Plan != *request.Auto) {
+		return ProgramResult{}, errors.New("automatic exploration requires an instrumented scenario workload")
+	}
 	program := ProgramRun{
+		Auto:         response.Auto,
 		Version:      programArtifactVersion,
 		Skipped:      skipped,
 		Test:         w.Target,

@@ -107,7 +107,35 @@ type FaultInjection struct {
 	Detail  string `json:"detail,omitempty"`
 }
 
+const MaxAutoPoints = 256
+
+// AutoPlan selects discovery (Target zero) or a one-based occurrence.
+type AutoPlan struct {
+	Target    int    `json:"target"`
+	MaxPoints int    `json:"max_points"`
+	MaxStates uint64 `json:"max_states"`
+}
+
+type Mutation struct {
+	Node      string `json:"node"`
+	Operation string `json:"operation"`
+	Site      string `json:"site"`
+}
+type AutoTrace struct {
+	Plan      AutoPlan   `json:"plan"`
+	Points    []Mutation `json:"points"`
+	Truncated bool       `json:"truncated,omitempty"`
+}
+
+func (p AutoPlan) Validate() error {
+	if p.MaxPoints < 1 || p.MaxPoints > MaxAutoPoints || p.Target < 0 || p.Target > p.MaxPoints || p.MaxStates == 0 {
+		return fmt.Errorf("invalid automatic crash point or budget")
+	}
+	return nil
+}
+
 type WorkloadRequest struct {
+	Auto         *AutoPlan     `json:"auto,omitempty"`
 	Version      int           `json:"version"`
 	Test         string        `json:"test"`
 	Seed         int64         `json:"seed"`
@@ -120,6 +148,7 @@ type WorkloadRequest struct {
 }
 
 type WorkloadResponse struct {
+	Auto         *AutoTrace       `json:"auto,omitempty"`
 	Version      int              `json:"version"`
 	Test         string           `json:"test"`
 	Properties   []Property       `json:"properties"`
@@ -173,6 +202,14 @@ func DecodeWorkloadRequest(data []byte) (WorkloadRequest, error) {
 }
 
 func (r WorkloadRequest) Validate() error {
+	if r.Auto != nil {
+		if err := r.Auto.Validate(); err != nil {
+			return err
+		}
+		if !slices.Contains(r.Features, "fs") || r.FaultProfile != nil && len(r.FaultProfile.Classes) > 0 {
+			return fmt.Errorf("automatic crash points require fs and no scheduled faults")
+		}
+	}
 	if r.Version != WorkloadVersion {
 		return fmt.Errorf("unsupported workload request version %d", r.Version)
 	}
@@ -303,6 +340,26 @@ func (r WorkloadResponse) Validate() error {
 	for i, decision := range r.Decisions {
 		if err := decision.Validate(); err != nil {
 			return fmt.Errorf("decisions[%d]: %w", i, err)
+		}
+	}
+	if a := r.Auto; a != nil && r.Invalid == "" {
+		if err := a.Plan.Validate(); err != nil {
+			return err
+		}
+		if len(a.Points) == 0 || len(a.Points) > a.Plan.MaxPoints || a.Truncated && len(a.Points) != a.Plan.MaxPoints {
+			return fmt.Errorf("invalid automatic mutation trace")
+		}
+		for _, p := range a.Points {
+			if p.Node == "" || p.Operation == "" || p.Site == "" {
+				return fmt.Errorf("missing automatic mutation identity")
+			}
+		}
+		if target := a.Plan.Target; target != 0 {
+			if a.Truncated || target != len(a.Points) || len(r.CrashChecks) != 1 || r.CrashChecks[0].Node != a.Points[target-1].Node || r.CrashChecks[0].MaxStates != a.Plan.MaxStates {
+				return fmt.Errorf("missing targeted recovery evidence")
+			}
+		} else if len(r.CrashChecks) != 0 {
+			return fmt.Errorf("unexpected recovery during discovery")
 		}
 	}
 	for i, check := range r.CrashChecks {

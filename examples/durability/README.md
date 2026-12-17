@@ -46,3 +46,18 @@ images or hit the budget. Run the printed exact replay, then enable
 `syncBeforeAck` and repeat with `--mode regression`. Syncing may reduce the
 number of possible disk images. The [SDK guide](../../docs/scenario-sdk.md#check-filesystem-crash-states)
 explains the evidence and limits.
+
+## Discover crash points automatically
+
+With the CLI built as above, run this command from `examples/durability`.
+
+```sh
+../../.gosim/everett fuzz --test TestAutomaticRecovery --crash-points auto --runs 6 --format text
+```
+
+The [workload](auto_test.go) acknowledges a write before syncing it. Discovery
+observes five calls. The first two precede the acknowledgement. Crashing
+after the audit write can lose the acknowledged value. Replay the confirmed
+finding in exact mode, then set `acknowledgeEarly` to `false` and run the same
+command in regression mode. At that point the fixed client has received no
+acknowledgement yet. Restore the flag to reproduce the bug.

@@ -41,6 +41,11 @@ func ReplayProgram(ctx context.Context, request Request) (Summary, error) {
 		return Summary{}, err
 	}
 	defer workspace.close()
+	if artifact.Program.Auto != nil {
+		if err := workspace.instrument(ctx, target.Package); err != nil {
+			return Summary{}, err
+		}
+	}
 	worker, err := suite.worker(ctx, workspace, target)
 	if err != nil {
 		return Summary{}, err
@@ -56,6 +61,7 @@ func executeProgramReplay(ctx context.Context, mode string, reference Artifact, 
 		return NewSummary("replay", 2, "artifact does not contain a program run")
 	}
 	request := testprotocol.WorkloadRequest{
+		Auto:         autoPlan(reference.Program.Auto),
 		Version:      testprotocol.WorkloadVersion,
 		Test:         reference.Program.Test.Name,
 		Seed:         reference.Program.Seed,
@@ -131,7 +137,8 @@ func verifyProgramExact(reference, actual Artifact) error {
 	if !reflect.DeepEqual(before.Faults, after.Faults) {
 		return fmt.Errorf("%w: injected faults changed", errReproducibility)
 	}
-	if !reflect.DeepEqual(before.Evaluations, after.Evaluations) ||
+	if !reflect.DeepEqual(before.Auto, after.Auto) ||
+		!reflect.DeepEqual(before.Evaluations, after.Evaluations) ||
 		!reflect.DeepEqual(before.CrashChecks, after.CrashChecks) ||
 		!reflect.DeepEqual(before.Events, after.Events) ||
 		!reflect.DeepEqual(before.Coverage, after.Coverage) ||
@@ -161,6 +168,9 @@ func verifyProgramRegression(reference, actual Artifact) ([]Verdict, error) {
 	}
 	if before.Invalid != "" || after.Invalid != "" || after.Checksum == "" {
 		return nil, fmt.Errorf("%w: incomplete program replay", errMissingEvidence)
+	}
+	if !sameAutoTarget(before.Auto, after.Auto) {
+		return nil, fmt.Errorf("%w: automatic crash point changed", errIncompatible)
 	}
 	if len(before.CrashChecks) != len(after.CrashChecks) {
 		return nil, fmt.Errorf("%w: crash checkpoint count changed", errIncompatible)

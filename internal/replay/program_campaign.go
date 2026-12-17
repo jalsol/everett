@@ -25,6 +25,7 @@ const (
 )
 
 type ProgramRequest struct {
+	Auto         *testprotocol.AutoPlan
 	Project      ProjectTest
 	CampaignSeed uint64
 	Seeds        []int64
@@ -181,6 +182,7 @@ func newSearch(target ProjectTest, features []string, options ProgramRequest, ru
 	if inputSeed == 0 {
 		inputSeed = options.CampaignSeed
 	}
+	var auto crashSearch
 	var catalog programCatalog
 	var corpus []programParent
 	seenCoverage := make(map[string]bool)
@@ -209,9 +211,7 @@ func newSearch(target ProjectTest, features []string, options ProgramRequest, ru
 		if len(options.Seeds) > 0 {
 			seed = options.Seeds[runIndex%len(options.Seeds)]
 		}
-		seenSeeds[seed] = true
-		history := ProgramHistory{Seed: seed, InputSeed: runInputSeed}
-		result, err := run(ctx, testprotocol.WorkloadRequest{
+		req := testprotocol.WorkloadRequest{
 			Version:      testprotocol.WorkloadVersion,
 			Test:         target.Name,
 			Seed:         seed,
@@ -221,7 +221,16 @@ func newSearch(target ProjectTest, features []string, options ProgramRequest, ru
 			Decisions:    decisions,
 			Features:     slices.Clone(features),
 			FaultProfile: options.FaultProfile,
-		})
+		}
+		if options.Auto != nil {
+			auto.prepare(&req, options)
+		}
+		seenSeeds[req.Seed] = true
+		history := ProgramHistory{Seed: req.Seed, InputSeed: req.InputSeed}
+		result, err := run(ctx, req)
+		if err == nil && options.Auto != nil {
+			err = auto.accept(&result.Program)
+		}
 		report.Runs++
 		if err != nil {
 			history.Error = err.Error()
@@ -251,6 +260,13 @@ func newSearch(target ProjectTest, features []string, options ProgramRequest, ru
 		case report.Stop != "":
 		case report.Runs == options.Runs:
 			report.Stop = "run-limit"
+		}
+		if options.Auto != nil {
+			report.Remaining = 0
+			if auto.discovery != nil {
+				report.Remaining = len(auto.discovery.Auto.Points) - auto.next + 1
+			}
+			return
 		}
 		if report.Stop == "wall-time-limit" {
 			remaining := options.Runs - report.Runs + len(corpus)

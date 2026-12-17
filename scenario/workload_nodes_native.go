@@ -4,6 +4,7 @@ package scenario
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -53,4 +54,8 @@ func (n *workloadNodes) Close() {
 	for _, node := range n.nodes {
 		node.cancel()
 	}
+}
+
+func (*workloadNodes) crashAtMutation(string) error {
+	return errors.New("automatic crash points require GoSim")
 }

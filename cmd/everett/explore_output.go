@@ -28,6 +28,18 @@ func renderExploration(summary replay.Summary, executable string, trace bool) st
 			}
 			fmt.Fprintf(&out, "  seed %d: %d decisions, %d evaluations\n", history.Seed, len(history.Decisions), len(history.Evaluations))
 			if history.Program != nil {
+				if a := history.Program.Auto; a != nil {
+					if a.Plan.Target == 0 {
+						suffix := ""
+						if a.Truncated {
+							suffix = " (truncated)"
+						}
+						fmt.Fprintf(&out, "    discovered %d crash points%s\n", len(a.Points), suffix)
+					} else {
+						p := a.Points[a.Plan.Target-1]
+						fmt.Fprintf(&out, "    crash #%d on %s after %s at %s\n", a.Plan.Target, p.Node, p.Operation, p.Site)
+					}
+				}
 				for i, check := range history.Program.CrashChecks {
 					coverage := "partial, limit reached"
 					if check.Exhausted {

@@ -16,6 +16,7 @@ const (
 
 // ProgramRun is the recorded evidence for one ordinary-program execution.
 type ProgramRun struct {
+	Auto         *testprotocol.AutoTrace       `json:"auto,omitempty"`
 	Skipped      bool                          `json:"skipped,omitempty"`
 	Version      int                           `json:"version"`
 	Test         ProjectTest                   `json:"test"`
@@ -63,7 +64,7 @@ func (p ProgramRun) validate() error {
 		return fmt.Errorf("program run is incomplete: %s", p.Invalid)
 	}
 	response := testprotocol.WorkloadResponse{
-		Version: testprotocol.WorkloadVersion, Test: p.Test.Name,
+		Auto: p.Auto, Version: testprotocol.WorkloadVersion, Test: p.Test.Name,
 		Properties: p.Properties, Decisions: p.Decisions, Evaluations: p.Evaluations,
 		CrashChecks: p.CrashChecks, Events: p.Events, Coverage: p.Coverage, Guidance: p.Guidance,
 		Pauses: p.Pauses, FaultProfile: p.FaultProfile, Faults: p.Faults,

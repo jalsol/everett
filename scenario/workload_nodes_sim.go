@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jalsol/everett/internal/testprotocol"
+	"github.com/jalsol/everett/scenario/crashpoint"
 	"github.com/neria-cloud/gosim"
 	simfs "github.com/neria-cloud/gosim/fs"
 	simnet "github.com/neria-cloud/gosim/net"
@@ -49,6 +50,9 @@ func startWorkloadNodes(ctx context.Context, nodes []Node, features []string, ow
 				// Crash discards goroutines even inside context operations. Keep the
 				// machine cancellation tree separate from the surviving test.
 				nodeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+				if owner.auto != nil && node.Recover != nil {
+					crashpoint.Install(func(site, op string) { owner.auto.observe(node.Name, site, op) })
+				}
 				err := run(nodeCtx)
 				cancel()
 				n.exited <- nodeReturn{err: err, at: owner.elapsed()}
@@ -204,4 +208,12 @@ func (n *workloadNodes) observeExits() {
 	for _, node := range n.order {
 		node.observeExit()
 	}
+}
+
+func (n *workloadNodes) crashAtMutation(name string) error {
+	node := n.nodes[name]
+	if node == nil || node.down {
+		return fmt.Errorf("automatic crash target %q unavailable", name)
+	}
+	return node.terminate("automatic")
 }
