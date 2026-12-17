@@ -1,0 +1,72 @@
+package semaphore
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+// Acquire evaluates Done after enqueueing and unlocking.
+type queuedContext struct {
+	context.Context
+	queued chan struct{}
+}
+
+func (c queuedContext) Done() <-chan struct{} {
+	select {
+	case <-c.queued:
+	default:
+		close(c.queued)
+	}
+	return c.Context.Done()
+}
+
+func TestCanceledHeadProgress(t *testing.T) {
+	s := NewWeighted(2)
+	if !s.TryAcquire(1) {
+		t.Fatal("initial acquire failed")
+	}
+	start := func(ctx context.Context, n int64) <-chan error {
+		c := queuedContext{ctx, make(chan struct{})}
+		result := make(chan error, 1)
+		go func() { result <- s.Acquire(c, n) }()
+		select {
+		case <-c.queued:
+		case <-time.After(time.Second):
+			t.Fatal("failed to enqueue")
+		}
+		return result
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	head := start(ctx, 2)
+	next := start(context.Background(), 1)
+	cancel()
+	if err := <-head; err != context.Canceled {
+		t.Fatalf("head returned %v", err)
+	}
+	select {
+	case err := <-next:
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Release(2)
+	case <-time.After(100 * time.Millisecond):
+		s.mu.Lock()
+		stuck := s.cur == 1 && s.waiters.Len() == 1 && s.waiters.Front().Value.(waiter).n == 1
+		s.mu.Unlock()
+		s.Release(1)
+		select {
+		case err := <-next:
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Release(1)
+		case <-time.After(time.Second):
+			t.Fatal("waiter still blocked after cleanup release")
+		}
+		if stuck {
+			t.Fatal("sole weight-1 waiter remained queued with one free unit after head cancellation; additional release woke it")
+		}
+	}
+}

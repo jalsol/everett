@@ -28,6 +28,33 @@ imports. If no tests match, fuzz exits 2. Add a test or ask a coding agent to
 write one that starts the service, exercises operations and checks an invariant.
 Everett never starts services or calls functions on its own.
 
+## Ask a coding agent to investigate
+
+The [Everett skill](skills/everett/SKILL.md) helps an agent select a correctness
+property, write Go tests when coverage is missing and replay findings.
+Build the CLI above and make sure the agent can run `everett` on its PATH.
+
+For Codex, install in your personal skill directory from this checkout.
+The command stops if an existing installation needs review.
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+test ! -e "$HOME/.agents/skills/everett" && cp -R skills/everett "$HOME/.agents/skills/"
+```
+
+For a project-local install, copy the same folder into the target repository's
+`.agents/skills/`. Other agents can load the folder from their skill search
+path or read SKILL.md directly. Keep the references directory alongside it.
+Open a fresh session in a trusted Go module and try one of these prompts.
+
+- “Find bugs with Everett.”
+- “Use Everett to check cancellation in ./worker. Limit the investigation to 30 search runs and leave production code unchanged.”
+- “Use Everett to replay this finding and check whether the test respects the API contract.”
+
+The agent may add tests and SDK dependencies. Specify read-only scope if
+you want it to use existing tests only. Worker preparation can take longer
+than the search itself.
+
 ## Try a mixed campaign
 
 In a fresh directory, create two tests. The ordinary test checks a known
