@@ -1,0 +1,33 @@
+# scenario-replay Specification
+
+## Purpose
+
+Save the inputs, simulation seed and build identity needed to reproduce a failure and check the same case after a code change.
+
+## Requirements
+
+### Requirement: Program run artifact
+A versioned finding SHALL store test, build, toolchain, simulator, seed, ordered inputs, fault profile, lifecycle events, verdicts and checksum. Replay SHALL bypass search.
+
+#### Scenario: Replay after the policy changes
+- **WHEN** a saved program run is replayed with the same identity, seed and input decisions after the search policy changes
+- **THEN** replay supplies the recorded inputs and environment configuration and does not ask the policy for new choices
+
+#### Scenario: Invalid or oversized program artifact
+- **WHEN** a saved program artifact exceeds its declared limit, references an unknown fault class or uses an unsupported version
+- **THEN** Everett rejects it before executing the workload and names the invalid field or limit
+
+### Requirement: Program replay verification
+Exact replay SHALL match build, simulator, inputs, injected faults, ordered observations, verdicts and a nonempty checksum. Regression SHALL keep seed, inputs and fault profile while allowing code changes. Incomplete runs SHALL never pass.
+
+#### Scenario: Exact reproduction of a violation
+- **WHEN** a saved program run that violated a property is replayed exactly on the same build and configuration
+- **THEN** Everett reproduces the same input decisions, fault history, property violation and checksum
+
+#### Scenario: Fixed build in regression mode
+- **WHEN** the corrected build runs the saved input decisions, seed and fault profile in regression mode
+- **THEN** the previously violated property is exercised on the current build with its current outcome and the original evidence remains available
+
+#### Scenario: Truncated program run
+- **WHEN** a program worker times out or loses its final observations during replay
+- **THEN** Everett reports an incomplete run and does not certify exact or regression success
