@@ -229,6 +229,13 @@ func Register() {
 }
 `)
 	t.Chdir(root)
+	single, err := DiscoverRepository(context.Background(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(single.Targets) != 1 || single.Targets[0].Origin != RepoApplication || len(single.Targets[0].Routes) != 1 || single.Targets[0].Routes[0].Package != "example.com/layout/routes" {
+		t.Fatalf("narrow pattern must include imported routes without adding component targets: %+v", single.Targets)
+	}
 	inventory, err := DiscoverRepository(context.Background(), "./...")
 	if err != nil {
 		t.Fatal(err)

@@ -67,9 +67,8 @@ Applications need a supported listener startup pattern:
 `http.ListenAndServe`, `(*http.Server).ListenAndServe`, or
 `net.Listen("tcp", address)` followed by `http.Serve`/`Server.Serve`. Literal
 `Handle`/`HandleFunc` patterns on the default or an explicit `http.ServeMux`
-seed traffic, including registrations in imported module packages covered by
-the repository pattern; those packages are instrumented through a generated
-shared event sink. Loopback and port `0` bindings are mapped to simulated
+seed traffic. Discovery follows imports transitively within the module, even
+outside the package pattern. Only matching packages supply standalone targets. Loopback and port `0` bindings are mapped to simulated
 listeners.
 TLS, framework routers and dynamic route patterns are not discovered and are
 reported as gaps. Ordinary tests run with seeded GoSim scheduling and keep
@@ -148,15 +147,19 @@ The worker module must declare GoSim's tool dependency and configuration.
 A positional package pattern such as `./...` switches `fuzz` to repository
 mode. `--test` and a package pattern are mutually exclusive; `--package`
 belongs to the named-test mode. In repository mode `--runs` and `--wall` cover
-exploration, including confirmation reruns. Workspace preparation, module
-edits and generated worker builds are bounded separately, reported on stderr
-while they run and in the timing line afterwards, and do not consume the
-exploration wall budget.
+exploration, including confirmation reruns. Discovery, module preparation and worker builds share a
+separate five-minute limit. Each package builds once on first use. Remaining
+targets that need a new worker are reported as unattempted when the limit
+expires. Ready workers can continue until the exploration budget runs out.
+Progress goes to stderr and the report separates preparation and exploration time.
+
+By default, each repository target uses seeds 1, 2, 3 and so on. An explicit
+`--seeds` list cycles independently for each target. Confirmations and replay
+keep the original seed. Named tests retain their default seed of 1.
 `everett discover ./...` previews the same targets without building or running
 them.
 
-A campaign is one fuzz command. It cycles through simulation seeds until a
-budget runs out. Without useful feedback it generates fresh inputs. After a
+A campaign is one fuzz command. It runs until a budget runs out or all targets finish. Without useful feedback it generates fresh inputs. After a
 failure, new coverage, new fault or improved guidance, it also mutates earlier
 inputs. Two confirmation runs per failing candidate are extra.
 

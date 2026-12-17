@@ -34,6 +34,7 @@ type repoListPackage struct {
 	DepsErrors   []struct{ Err string }
 	Incomplete   bool
 	Standard     bool
+	DepOnly      bool
 }
 
 type repoParsedFile struct {
@@ -120,7 +121,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 	if strings.TrimSpace(pattern) == "" {
 		return inventory, errors.New("discover requires a Go package pattern")
 	}
-	cmd := newCommand(ctx, "go", "list", "-e", "-json", "-mod=readonly", "--", pattern)
+	cmd := newCommand(ctx, "go", "list", "-e", "-deps", "-json=Dir,ImportPath,Name,Module,GoFiles,CgoFiles,TestGoFiles,XTestGoFiles,Error,DepsErrors,Incomplete,Standard,DepOnly", "-mod=readonly", "--", pattern)
 	if dir != "" {
 		cmd.Dir = dir
 	}
@@ -157,7 +158,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 	sort.Slice(listed, func(i, j int) bool { return listed[i].ImportPath < listed[j].ImportPath })
 	var modulePath, moduleDir string
 	for _, pkg := range listed {
-		if pkg.Standard || pkg.Module == nil || pkg.Module.Dir == "" || pkg.Module.Path == "" {
+		if pkg.DepOnly || pkg.Standard || pkg.Module == nil || pkg.Module.Dir == "" || pkg.Module.Path == "" {
 			continue
 		}
 		if modulePath == "" {
@@ -188,7 +189,7 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 	fset := token.NewFileSet()
 	var listedPackages []repoDiscoveryPackage
 	for _, pkg := range listed {
-		if pkg.Standard || pkg.Module == nil {
+		if pkg.Standard || pkg.Module == nil || (pkg.DepOnly && pkg.Module.Path != modulePath) {
 			continue
 		}
 		if pkg.Module.Path != modulePath || pkg.ImportPath == "" || pkg.Dir == "" {
@@ -254,6 +255,14 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 					hasMain = true
 				}
 			}
+		}
+		listedPackages = append(listedPackages, repoDiscoveryPackage{
+			pkg: record, sourceFiles: sourceFiles, queryKeys: queryKeys,
+			bodyFields: bodyFields, hasMain: hasMain && !pkg.DepOnly,
+		})
+		// Dependencies contribute route metadata, never independent targets.
+		if pkg.DepOnly {
+			continue
 		}
 		for _, file := range sourceFiles {
 			for _, declaration := range file.file.Decls {
@@ -348,10 +357,6 @@ func discoverRepositoryIn(ctx context.Context, dir, pattern string) (RepoInvento
 				})
 			}
 		}
-		listedPackages = append(listedPackages, repoDiscoveryPackage{
-			pkg: record, sourceFiles: sourceFiles, queryKeys: queryKeys,
-			bodyFields: bodyFields, hasMain: hasMain,
-		})
 	}
 	byPath := make(map[string]*repoDiscoveryPackage, len(listedPackages))
 	for index := range listedPackages {

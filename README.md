@@ -110,9 +110,13 @@ everett fuzz ./... --runs 20 --wall 2m --format text
 ```
 
 Repository mode defaults to 100 runs and a 5 minute exploration budget.
-Workspace copying, module preparation and worker builds have their own
-preparation limit, are reported separately on stderr and do not consume the
-exploration wall budget.
+Each target starts at simulation seed 1 and advances on every new attempt.
+Supply `--seeds 3,9` to cycle through a fixed list instead. Confirmation
+reruns reuse the original seed.
+
+Everett builds a worker when it first schedules a package. Discovery,
+workspace setup and builds share a separate five-minute budget. If it runs
+out, Everett keeps using ready workers and reports the remaining gaps.
 
 Repository fuzzing copies the module into a disposable workspace, pins GoSim
 v0.9.2 and generates a same-package harness there. The original checkout is not
@@ -126,9 +130,10 @@ tests and direct function calls:
 
 - **Applications**: compatible main packages register literal method and path
   patterns with `Handle` or `HandleFunc` on the default or an explicit
-  `http.ServeMux` in the executable or in imported module packages covered by
-  the repository pattern, then
-  start with `http.ListenAndServe`,
+  `http.ServeMux` in the executable or in packages it imports
+  transitively within the module. For example, `everett fuzz ./cmd/server`
+  follows routes in `internal/routes` without selecting that package's tests
+  or functions. Supported applications start with `http.ListenAndServe`,
   `(*http.Server).ListenAndServe`, or `net.Listen("tcp", address)` followed by
   `http.Serve`/`Server.Serve`. The generated client sends method-correct
   requests through the simulated listener. Loopback and port `0` bindings are

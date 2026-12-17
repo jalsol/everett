@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -102,14 +103,15 @@ func TestRepositoryFuzzUsesIndependentDefaultBudgets(t *testing.T) {
 		t.Fatal("repository defaults must be larger than named-test defaults")
 	}
 	for _, test := range []struct {
-		args []string
-		want int
+		args  []string
+		want  int
+		seeds []int64
 	}{
 		{args: []string{"fuzz", "./..."}, want: repositoryDefaultRuns},
-		{args: []string{"fuzz", "./...", "--runs", "7"}, want: 7},
+		{args: []string{"fuzz", "./...", "--runs", "7", "--seeds", "3,9"}, want: 7, seeds: []int64{3, 9}},
 	} {
 		summary, _ := dispatch(test.args)
-		if summary.Repository == nil || summary.Repository.Budget != test.want {
+		if summary.Repository == nil || summary.Repository.Budget != test.want || !slices.Equal(summary.Repository.Seeds, test.seeds) {
 			t.Fatalf("%v: budget = %+v, want %d", test.args, summary.Repository, test.want)
 		}
 	}

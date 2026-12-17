@@ -96,8 +96,8 @@ func dispatch(args []string) (replay.Summary, string) {
 		if pattern != "" && *pkg != "" {
 			return invalid(errors.New("fuzz accepts a package pattern without --package; use --package with --test for a named workload"))
 		}
+		explicit := make(map[string]bool)
 		if pattern != "" {
-			explicit := make(map[string]bool)
 			flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
 			if !explicit["runs"] {
 				program.Runs = repositoryDefaultRuns
@@ -139,6 +139,9 @@ func dispatch(args []string) (replay.Summary, string) {
 		if pattern != "" {
 			if profile != nil {
 				return invalid(errors.New("--fault-profile is not supported for repository fuzzing"))
+			}
+			if !explicit["seeds"] {
+				seeds = nil // Repository campaigns advance each target's seed independently.
 			}
 			request.Repository = &replay.RepositoryRequest{
 				Pattern: pattern, Runs: program.Runs, WallTime: program.WallTime,

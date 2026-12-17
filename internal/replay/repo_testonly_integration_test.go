@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -33,7 +34,7 @@ func TestOnly(t *testing.T) {
 	}
 	t.Chdir(root)
 	summary, err := RunRepository(context.Background(), RepositoryRequest{
-		Pattern: "./only", Runs: 1, WallTime: 120 * time.Second, Seeds: []int64{1},
+		Pattern: "./only", Runs: 3, WallTime: 120 * time.Second,
 		CampaignSeed: 1, Output: filepath.Join(root, ".gosim", "findings"), Policy: Guided,
 	})
 	if err != nil {
@@ -41,6 +42,7 @@ func TestOnly(t *testing.T) {
 	}
 	if summary.ExitCode != 0 || len(summary.Repository.Targets) != 1 ||
 		summary.Repository.Targets[0].Origin != RepoTest ||
+		!slices.Equal(summary.Repository.Targets[0].Seeds, []int64{1, 2, 3}) ||
 		summary.Repository.Targets[0].Status != "completed" {
 		t.Fatalf("test-only package: %+v", summary)
 	}

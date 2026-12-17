@@ -47,22 +47,23 @@ type repoTargetState struct {
 }
 
 type repoCampaign struct {
-	ctx          context.Context
-	request      RepositoryRequest
-	report       *RepoCampaignReport
-	workspace    *repoWorkspace
-	inventory    RepoInventory
-	states       []*repoTargetState
-	workers      map[string]*repoWorker
-	workerErrors map[string]string
-	findings     []FindingReport
-	findingDir   string
-	runs         int
-	runsLeft     int
-	started      time.Time
-	deadline     time.Time
-	stop         string
-	err          error
+	ctx            context.Context
+	request        RepositoryRequest
+	report         *RepoCampaignReport
+	workspace      *repoWorkspace
+	inventory      RepoInventory
+	states         []*repoTargetState
+	workers        map[string]*repoWorker
+	workerErrors   map[string]string
+	findings       []FindingReport
+	findingDir     string
+	runs           int
+	runsLeft       int
+	started        time.Time
+	deadline       time.Time
+	buildRemaining time.Duration
+	stop           string
+	err            error
 }
 
 func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, error) {
@@ -80,8 +81,8 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 		summary.Repository = &report
 		return summary, nil
 	}
-	if request.Runs < 1 || request.WallTime <= 0 || len(request.Seeds) == 0 {
-		return Summary{}, errors.New("repository fuzzing requires positive run and wall budgets and a simulation seed")
+	if request.Runs < 1 || request.WallTime <= 0 {
+		return Summary{}, errors.New("repository fuzzing requires positive run and wall budgets")
 	}
 	if request.Policy == "" {
 		request.Policy = Guided
@@ -141,20 +142,10 @@ func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, err
 		workers: make(map[string]*repoWorker), workerErrors: make(map[string]string),
 		runsLeft: request.Runs, started: started,
 	}
-	campaign.prepareWorkers(prepareCtx)
 	report.PreparationNS = time.Since(preparationStart).Nanoseconds()
-	if prepareCtx.Err() != nil {
-		report.Stop = "preparation-time-limit"
-		reason := fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
-		markTargetsUnattempted(&report, reason)
-		report.ElapsedNS = time.Since(started).Nanoseconds()
-		summary := NewSummary("fuzz", 2, reason)
-		summary.Repository = &report
-		return summary, nil
-	}
-	runCtx, cancel := context.WithTimeout(ctx, request.WallTime)
-	defer cancel()
-	campaign.ctx = runCtx
+	cancelPrepare()
+	campaign.buildRemaining = repoPreparationWallLimit - time.Since(started)
+	campaign.ctx = ctx
 	campaign.deadline = time.Now().Add(request.WallTime)
 	repoProgress(request, "exploring %d targets with %d runs and %s wall time",
 		len(inventory.Targets), request.Runs, request.WallTime)
@@ -234,33 +225,6 @@ func (c *repoCampaign) setupStates() {
 	}
 }
 
-func (c *repoCampaign) prepareWorkers(ctx context.Context) {
-	packageSet := make(map[string]bool)
-	for _, target := range c.inventory.Targets {
-		packageSet[target.Package] = true
-	}
-	packages := make([]string, 0, len(packageSet))
-	for packagePath := range packageSet {
-		packages = append(packages, packagePath)
-	}
-	sort.Strings(packages)
-	for index, packagePath := range packages {
-		if ctx.Err() != nil {
-			return
-		}
-		repoProgress(c.request, "building worker for %s (%d/%d)", packagePath, index+1, len(packages))
-		worker, err := prepareRepoWorker(ctx, c.workspace, packagePath)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			c.workerErrors[packagePath] = "build failed: " + err.Error()
-			continue
-		}
-		c.workers[packagePath] = worker
-	}
-}
-
 func (c *repoCampaign) start() {
 	groups := make([][]*repoTargetState, 3)
 	for _, state := range c.states {
@@ -279,7 +243,7 @@ func (c *repoCampaign) start() {
 			c.stop = "run-limit"
 			return
 		}
-		if c.ctx.Err() != nil {
+		if c.runTimeoutExpired() {
 			c.stop = "wall-time-limit"
 			return
 		}
@@ -296,14 +260,14 @@ func (c *repoCampaign) start() {
 				if !c.canRun(state) {
 					continue
 				}
-				if c.ctx.Err() != nil || c.runsLeft <= 0 {
+				if c.runTimeoutExpired() || c.runsLeft <= 0 {
 					break
 				}
 				c.runTargetAttempt(state)
 				progressed = true
 				break
 			}
-			if c.ctx.Err() != nil || c.runsLeft <= 0 || c.err != nil {
+			if c.runTimeoutExpired() || c.runsLeft <= 0 || c.err != nil {
 				break
 			}
 		}
@@ -326,7 +290,10 @@ func (c *repoCampaign) runTargetAttempt(state *repoTargetState) {
 	if !ok {
 		return
 	}
-	seed := c.request.Seeds[state.attempts%len(c.request.Seeds)]
+	seed := int64(state.attempts) + 1
+	if seeds := c.request.Seeds; len(seeds) > 0 {
+		seed = seeds[state.attempts%len(seeds)]
+	}
 	caseData := c.nextCase(state, seed)
 	c.runsLeft--
 	c.runs++
@@ -384,7 +351,22 @@ func (c *repoCampaign) workerFor(state *repoTargetState) (*repoWorker, bool) {
 		c.addGap(RepoGap{Origin: state.target.Origin, Package: packagePath, Target: state.target.ID, Reason: message})
 		return nil, false
 	}
-	worker, err := prepareRepoWorker(c.ctx, c.workspace, packagePath)
+	if c.buildRemaining <= 0 {
+		state.status = "unattempted"
+		state.reason = "preparation time limit reached before building worker"
+		c.addGap(RepoGap{Origin: state.target.Origin, Package: packagePath, Target: state.target.ID, Reason: state.reason})
+		return nil, false
+	}
+	// Charge only actual build time to preparation, including failed builds.
+	started := time.Now()
+	buildCtx, cancel := context.WithTimeout(c.ctx, c.buildRemaining)
+	repoProgress(c.request, "building worker for %s", packagePath)
+	worker, err := prepareRepoWorker(buildCtx, c.workspace, packagePath)
+	cancel()
+	elapsed := time.Since(started)
+	c.buildRemaining -= elapsed
+	c.report.PreparationNS += elapsed.Nanoseconds()
+	c.deadline = c.deadline.Add(elapsed)
 	if err != nil {
 		message := "build failed: " + err.Error()
 		c.workerErrors[packagePath] = message
@@ -474,7 +456,7 @@ func (c *repoCampaign) confirmFailures(state *repoTargetState, worker *repoWorke
 		diagnostic = "confirmation budget exhausted"
 	} else {
 		for attempt := 0; attempt < 2; attempt++ {
-			if c.runsLeft <= 0 || c.ctx.Err() != nil {
+			if c.runsLeft <= 0 || c.runTimeoutExpired() {
 				diagnostic = "confirmation budget exhausted"
 				break
 			}
