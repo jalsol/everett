@@ -137,7 +137,7 @@ func (c *faultController) tick(slot int) {
 		if len(class.Targets) != 0 {
 			target = class.Targets[rng.IntN(len(class.Targets))]
 		}
-		if isOneShotFault(class.Class) && c.isDone(class.Class, target) {
+		if c.inOutage(target) || isOneShotFault(class.Class) && c.isDone(class.Class, target) {
 			continue
 		}
 		duration, keep := c.duration(class, rng)
@@ -171,7 +171,7 @@ func (c *faultController) tick(slot int) {
 
 func (c *faultController) duration(class testprotocol.FaultClass, rng *rand.Rand) (time.Duration, bool) {
 	switch class.Class {
-	case testprotocol.FaultNetworkPartition, testprotocol.FaultFilesystemReadOnly:
+	case testprotocol.FaultNodeCrashRestart, testprotocol.FaultFilesystemCrashRestart, testprotocol.FaultNetworkPartition, testprotocol.FaultFilesystemReadOnly:
 		minimum, maximum := class.MinDurationNS, class.MaxDurationNS
 		if maximum == 0 {
 			minimum, maximum = int64(20*time.Millisecond), int64(20*time.Millisecond)
@@ -216,25 +216,56 @@ func callFaultHook(hook faultHook) (err error) {
 }
 
 func (c *faultController) expire(now time.Duration) {
+	c.finishActive(now, false)
+}
+
+// Run callbacks outside the controller lock. Lifecycle events take the run
+// lock, which PauseFaults holds while reading active faults.
+func (c *faultController) finishActive(now time.Duration, stopping bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	for index, active := range c.active {
-		injection := &c.injections[index]
-		if now >= time.Duration(injection.EndNS) && injection.EndNS > injection.StartNS {
-			if active.revert != nil {
-				if err := active.revert(); err != nil {
-					c.run.setInvalid("revert fault %s: %v", injection.Class, err)
-				}
+	var due []int
+	for i := range c.active {
+		f := c.injections[i]
+		if stopping || (f.EndNS > f.StartNS && f.EndNS <= now.Nanoseconds()) {
+			due = append(due, i)
+		}
+	}
+	c.mu.Unlock()
+	slices.Sort(due)
+	for _, i := range due {
+		c.mu.Lock()
+		f, active := c.injections[i], c.active[i]
+		delete(c.active, i)
+		if stopping || testprotocol.IsPairedCrash(f.Class) {
+			c.injections[i].EndNS = now.Nanoseconds()
+		}
+		c.mu.Unlock()
+		if stopping && testprotocol.IsPairedCrash(f.Class) {
+			c.run.setInvalid("workload ended before restart of %s", f.Target)
+		} else if active.revert != nil {
+			if err := active.revert(); err != nil {
+				c.run.setInvalid("revert fault %s on %s: %v", f.Class, f.Target, err)
 			}
-			delete(c.active, index)
 		}
 	}
 }
 
 func isOneShotFault(class string) bool {
 	switch class {
-	case testprotocol.FaultNodeStop, testprotocol.FaultNodeCrash, testprotocol.FaultNodeRestart, testprotocol.FaultFilesystemCrash:
+	case testprotocol.FaultNodeCrashRestart, testprotocol.FaultFilesystemCrashRestart, testprotocol.FaultNodeStop, testprotocol.FaultNodeCrash, testprotocol.FaultNodeRestart, testprotocol.FaultFilesystemCrash:
 		return true
+	}
+	return false
+}
+
+func (c *faultController) inOutage(target string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.active {
+		f := c.injections[i]
+		if f.Target == target && testprotocol.IsPairedCrash(f.Class) {
+			return true
+		}
 	}
 	return false
 }
@@ -280,18 +311,7 @@ func (c *faultController) stop() {
 		c.cancel()
 	}
 	c.wg.Wait()
-	now := c.lastSlot.Nanoseconds()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for index, active := range c.active {
-		if active.revert != nil {
-			if err := active.revert(); err != nil {
-				c.run.setInvalid("revert fault %s: %v", c.injections[index].Class, err)
-			}
-		}
-		c.injections[index].EndNS = now
-		delete(c.active, index)
-	}
+	c.finishActive(c.lastSlot, true)
 }
 
 func (c *faultController) rngFor(slot, class int) *rand.Rand {

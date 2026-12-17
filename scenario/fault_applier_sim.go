@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jalsol/everett/internal/testprotocol"
-	"github.com/neria-cloud/gosim"
 	simfs "github.com/neria-cloud/gosim/fs"
 	simnet "github.com/neria-cloud/gosim/net"
 )
@@ -70,37 +69,30 @@ func (a *simFaultApplier) apply(class testprotocol.FaultClass, target string) (f
 			return nil, "", err
 		}
 		return func() error { return simnet.Repair(link) }, "partition", nil
-	case testprotocol.FaultNodeStop, testprotocol.FaultNodeCrash, testprotocol.FaultNodeRestart:
-		machine, ok := a.nodes.machine(target)
-		if !ok {
+	case testprotocol.FaultNodeStop, testprotocol.FaultNodeCrash, testprotocol.FaultNodeRestart,
+		testprotocol.FaultFilesystemCrash, testprotocol.FaultNodeCrashRestart, testprotocol.FaultFilesystemCrashRestart:
+		node := a.nodes.nodes[target]
+		if node == nil {
 			return nil, "", fmt.Errorf("unknown machine target %q", target)
 		}
-		var err error
-		detail := class.Class
-		switch class.Class {
-		case testprotocol.FaultNodeStop:
-			err = machine.Stop()
-		case testprotocol.FaultNodeCrash:
-			err = machine.Crash()
-		case testprotocol.FaultNodeRestart:
-			err = machine.Restart()
+		if class.Class == testprotocol.FaultNodeRestart {
+			return nil, class.Class, node.restart()
 		}
-		return nil, detail, err
-	case testprotocol.FaultFilesystemCrash:
-		if !a.features["fs"] {
-			return nil, "", fmt.Errorf("filesystem fault requires the fs feature")
+		if class.Class == testprotocol.FaultFilesystemCrash || class.Class == testprotocol.FaultFilesystemCrashRestart {
+			if !a.features["fs"] {
+				return nil, "", fmt.Errorf("filesystem fault requires the fs feature")
+			}
+			if err := simfs.SetCrashMode(node.machine, simfs.SamplePending); err != nil {
+				return nil, "", err
+			}
 		}
-		machine, ok := a.nodes.machine(target)
-		if !ok {
-			return nil, "", fmt.Errorf("unknown machine target %q", target)
-		}
-		if err := simfs.SetCrashMode(machine, simfs.SamplePending); err != nil {
+		if err := node.terminate(class.Class); err != nil {
 			return nil, "", err
 		}
-		if err := machine.Crash(); err != nil {
-			return nil, "", err
+		if testprotocol.IsPairedCrash(class.Class) {
+			return node.restart, class.Class, nil
 		}
-		return nil, "filesystem crash", nil
+		return nil, class.Class, nil
 	case testprotocol.FaultFilesystemReadOnly:
 		if !a.features["fs"] {
 			return nil, "", fmt.Errorf("filesystem fault requires the fs feature")
@@ -154,5 +146,3 @@ func splitTarget(target string) (string, string, bool) {
 	}
 	return "", "", false
 }
-
-var _ = gosim.Machine{}

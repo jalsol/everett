@@ -17,7 +17,7 @@ type workloadNodes struct {
 	nodes map[string]*workloadNode
 }
 
-func startWorkloadNodes(ctx context.Context, nodes []Node, _ []string) (*workloadNodes, error) {
+func startWorkloadNodes(ctx context.Context, nodes []Node, _ []string, _ *workloadRun) (*workloadNodes, error) {
 	manager := &workloadNodes{nodes: make(map[string]*workloadNode, len(nodes))}
 	for _, node := range nodes {
 		nodeCtx, cancel := context.WithCancel(ctx)
@@ -43,6 +43,8 @@ func (n *workloadNodes) Address(name string) string {
 }
 
 func (n *workloadNodes) machine(string) (any, bool) { return nil, false }
+
+func (n *workloadNodes) observeExits() {}
 
 func (n *workloadNodes) Close() {
 	if n == nil {

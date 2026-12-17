@@ -35,7 +35,7 @@ func testFaultController(t *testing.T, profile testprotocol.FaultProfile, seed i
 		t.Fatal(err)
 	}
 	run.start = run.start.AddDate(0, 0, 0)
-	return &faultController{run: run, profile: profile, seed: seed, digest: profile.Digest(), applier: applier, active: make(map[int]activeFault)}
+	return &faultController{run: run, profile: profile, seed: seed, digest: profile.Digest(), applier: applier, active: make(map[int]activeFault), done: make(map[string]bool)}
 }
 
 func TestFaultControllerDeterminism(t *testing.T) {
@@ -160,6 +160,39 @@ func TestFaultHooks(t *testing.T) {
 			faults := controller.faults()
 			if len(faults) != 1 || faults[0].Detail == "ok" {
 				t.Fatalf("hook failure evidence: %+v", faults)
+			}
+		})
+	}
+}
+
+func TestPairedOutage(t *testing.T) {
+	for _, class := range []string{testprotocol.FaultNodeCrashRestart, testprotocol.FaultFilesystemCrashRestart} {
+		t.Run(class, func(t *testing.T) {
+			profile := testprotocol.FaultProfile{Version: 1, Classes: []testprotocol.FaultClass{{Class: class, Targets: []string{"store"}}}}
+			if err := profile.ValidateFeatures([]string{"rt", "fs"}); err != nil {
+				t.Fatal(err)
+			}
+			a := &recordingApplier{}
+			c := testFaultController(t, profile, 1, a)
+			c.tick(1)
+			w := &WorkloadContext{run: c.run}
+			w.PauseFaults()
+			c.tick(2)
+			if len(a.reverted) != 0 {
+				t.Fatal("early restart")
+			}
+			c.tick(3)
+			w.ResumeFaults()
+			c.tick(4)
+			c.stop()
+			if len(a.applied) != 1 || len(a.reverted) != 1 || c.run.invalidErr() != nil {
+				t.Fatalf("pair: %+v %v", a, c.run.invalidErr())
+			}
+			c = testFaultController(t, profile, 1, a)
+			c.tick(1)
+			c.stop()
+			if c.run.invalidErr() == nil || len(a.reverted) != 1 {
+				t.Fatal("premature teardown counted as restart")
 			}
 		})
 	}

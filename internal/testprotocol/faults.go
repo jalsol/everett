@@ -13,16 +13,18 @@ const (
 	FaultProfileVersion  = 1
 	MaxFaultProfileBytes = 16 * 1024
 
-	FaultNetworkDelay       = "network-delay"
-	FaultNetworkLoss        = "network-loss"
-	FaultNetworkPartition   = "network-partition"
-	FaultNodeStop           = "node-stop"
-	FaultNodeCrash          = "node-crash"
-	FaultNodeRestart        = "node-restart"
-	FaultFilesystemCrash    = "filesystem-crash"
-	FaultFilesystemReadOnly = "filesystem-read-only"
-	FaultFilesystemSync     = "filesystem-sync"
-	FaultHook               = "hook"
+	FaultNetworkDelay           = "network-delay"
+	FaultNetworkLoss            = "network-loss"
+	FaultNetworkPartition       = "network-partition"
+	FaultNodeCrashRestart       = "node-crash-restart"
+	FaultFilesystemCrashRestart = "filesystem-crash-restart"
+	FaultNodeStop               = "node-stop"
+	FaultNodeCrash              = "node-crash"
+	FaultNodeRestart            = "node-restart"
+	FaultFilesystemCrash        = "filesystem-crash"
+	FaultFilesystemReadOnly     = "filesystem-read-only"
+	FaultFilesystemSync         = "filesystem-sync"
+	FaultHook                   = "hook"
 )
 
 // FaultClass enables one kind of seeded environment fault.
@@ -46,10 +48,14 @@ type FaultProfile struct {
 	Classes      []FaultClass `json:"classes,omitempty"`
 }
 
+func IsPairedCrash(name string) bool {
+	return name == FaultNodeCrashRestart || name == FaultFilesystemCrashRestart
+}
+
 func validFaultClass(name string) bool {
 	switch name {
 	case FaultNetworkDelay, FaultNetworkLoss, FaultNetworkPartition,
-		FaultNodeStop, FaultNodeCrash, FaultNodeRestart,
+		FaultNodeCrashRestart, FaultFilesystemCrashRestart, FaultNodeStop, FaultNodeCrash, FaultNodeRestart,
 		FaultFilesystemCrash, FaultFilesystemReadOnly, FaultFilesystemSync, FaultHook:
 		return true
 	}
@@ -74,6 +80,9 @@ func (f FaultProfile) Validate() error {
 		}
 		if class.MinDurationNS < 0 || class.MaxDurationNS < class.MinDurationNS {
 			return fmt.Errorf("%s duration bounds are invalid", class.Class)
+		}
+		if IsPairedCrash(class.Class) && class.MaxDurationNS > 0 && class.MinDurationNS == 0 {
+			return fmt.Errorf("%s requires positive downtime bounds", class.Class)
 		}
 		if class.MinLatencyNS < 0 || class.MaxLatencyNS < class.MinLatencyNS {
 			return fmt.Errorf("%s latency bounds are invalid", class.Class)

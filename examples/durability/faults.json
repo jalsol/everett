@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "classes": [
+    {
+      "class": "filesystem-crash-restart",
+      "targets": ["store"],
+      "min_duration_ns": 20000000,
+      "max_duration_ns": 40000000
+    }
+  ]
+}

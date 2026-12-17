@@ -99,6 +99,26 @@ func TestViolation(t *testing.T) {
 	})
 }
 
+func TestNodeError(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Nodes: []scenario.Node{{Name: "db", Run: func(context.Context) error { return fmt.Errorf("failed to open database") }}},
+		Run:   func(context.Context, *scenario.WorkloadContext) error { time.Sleep(time.Millisecond); return nil },
+	})
+}
+
+func TestNodeRecovery(t *testing.T) {
+	scenario.RunWorkload(t, scenario.Workload{
+		Nodes: []scenario.Node{{Name: "db", Run: func(ctx context.Context) error { <-ctx.Done(); return nil }}},
+		Run: func(_ context.Context, w *scenario.WorkloadContext) error {
+			time.Sleep(15 * time.Millisecond)
+			w.PauseFaults()
+			time.Sleep(30 * time.Millisecond)
+			w.ResumeFaults()
+			return nil
+		},
+	})
+}
+
 func TestHookFailure(t *testing.T) {
 	scenario.RunWorkload(t, scenario.Workload{
 		Properties: []scenario.Property{{ID: "hook", Kind: scenario.Always}},
@@ -221,5 +241,22 @@ func TestRunProgramWorker(t *testing.T) {
 	request.Test = "TestHookFailure"
 	if _, err := hookWorker.run(t.Context(), request); err == nil || !strings.Contains(err.Error(), "fault hook") {
 		t.Fatalf("hook failure should be incomplete: %v", err)
+	}
+
+	if _, err := run("TestNodeError", 1); err == nil || !strings.Contains(err.Error(), "failed to open database") || !strings.Contains(err.Error(), "db") {
+		t.Fatalf("node failure: %v", err)
+	}
+	nodeWorker := *worker
+	nodeWorker.Target.Name = "TestNodeRecovery"
+	recovery, err := nodeWorker.run(t.Context(), testprotocol.WorkloadRequest{
+		Seed: 1, Features: worker.Identity.Features,
+		FaultProfile: &testprotocol.FaultProfile{Version: 1, Classes: []testprotocol.FaultClass{{Class: testprotocol.FaultNodeCrashRestart, Targets: []string{"db"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := recovery.Program.Events
+	if len(events) != 3 || events[1].Name != "node-crash" || events[2].Name != "node-restart" || events[2].AtNS != 30000000 {
+		t.Fatalf("node recovery during pause: %+v", events)
 	}
 }

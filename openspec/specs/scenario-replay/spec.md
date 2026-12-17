@@ -31,3 +31,10 @@ Exact replay SHALL match build, simulator, inputs, injected faults, ordered obse
 #### Scenario: Truncated program run
 - **WHEN** a program worker times out or loses its final observations during replay
 - **THEN** Everett reports an incomplete run and does not certify exact or regression success
+
+### Requirement: Durability across restart
+Exact replay SHALL verify ordered node transitions. The integration example SHALL check an acknowledged write after restart.
+
+#### Scenario: Lost write
+- **WHEN** the example acknowledges a write lost on crash
+- **THEN** exact replay reproduces the violation and regression replay exercises the same check successfully after syncing before acknowledgement

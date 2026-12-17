@@ -209,3 +209,24 @@ func TestFaultProfileValidation(t *testing.T) {
 		t.Fatal("profile digest did not change with profile")
 	}
 }
+
+func TestPairedCrashProfile(t *testing.T) {
+	profile := FaultProfile{Version: FaultProfileVersion, Classes: []FaultClass{{Class: FaultFilesystemCrashRestart, Targets: []string{"store"}}}}
+	if err := profile.ValidateFeatures([]string{"rt"}); err == nil {
+		t.Fatal("accepted filesystem outage without fs")
+	}
+	class := &profile.Classes[0]
+	class.Class = FaultNodeCrashRestart
+	if err := profile.ValidateFeatures([]string{"rt"}); err != nil {
+		t.Fatal(err)
+	}
+	class.MaxDurationNS = 10
+	if err := profile.Validate(); err == nil {
+		t.Fatal("accepted potentially zero downtime")
+	}
+	class.MinDurationNS = 5
+	class.Targets = nil
+	if err := profile.Validate(); err == nil {
+		t.Fatal("accepted outage without a target")
+	}
+}

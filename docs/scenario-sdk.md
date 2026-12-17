@@ -161,3 +161,17 @@ Use `w.PauseFaults()` to prevent new injections during a sensitive step.
 Existing faults can continue. Call `w.ResumeFaults()` when the step finishes.
 See [environment faults](user-manual.md#environment-faults) for the profile
 format and supported fault classes.
+
+### Observe node recovery
+
+Treat each simulated node as a long-running service. Each boot invokes
+`Node.Run` with a fresh context. A return (including a nil error) or a
+self-initiated exit during the workload is unexpected and makes the run
+incomplete. Returned errors identify the node in the diagnostic.
+
+The finding's `program.events` includes `node-start`, injected `node-stop` or
+`node-crash`, and `node-restart` with virtual time, node name and generation
+(starting at 1). Exact replay compares the ordered events. Wait for an
+application response from the new generation before asserting recovery.
+Keep the expected state in the client and reconstruct service state from disk
+on every boot. Data captured by the node closure can survive a simulated crash.

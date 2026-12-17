@@ -72,7 +72,7 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		}
 	}
 	if response.Invalid == "" {
-		nodes, err := startWorkloadNodes(ctx, workload.Nodes, request.Features)
+		nodes, err := startWorkloadNodes(ctx, workload.Nodes, request.Features, run)
 		if err != nil {
 			response.Invalid = err.Error()
 		} else {
@@ -86,6 +86,7 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 			if run.faults != nil {
 				run.faults.stop()
 			}
+			nodes.observeExits()
 			if err := run.invalidErr(); err != nil {
 				response.Invalid = err.Error()
 			} else if err := run.finishTape(); err != "" {

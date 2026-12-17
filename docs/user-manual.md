@@ -133,6 +133,8 @@ node and filesystem targets in `Workload.Nodes`.
 | `network-delay` | Sets link latency bounds (`min_latency_ns`, `max_latency_ns`, `lambda`). | `net` |
 | `network-loss` | Sets link fail and repair probabilities (`fail_probability`, `repair_probability`). | `net` |
 | `network-partition` | Partitions a link for a bounded interval. | `net` |
+| `node-crash-restart` | Crashes a machine and restarts it after seeded downtime. | `rt` |
+| `filesystem-crash-restart` | Samples pending disk changes on crash and restarts the machine. | `fs` |
 | `node-stop` | Stops a declared machine. | `rt` |
 | `node-crash` | Crashes a declared machine. | `rt` |
 | `node-restart` | Restarts a declared machine. | `rt` |
@@ -140,6 +142,18 @@ node and filesystem targets in `Workload.Nodes`.
 | `filesystem-read-only` | Makes a declared machine's filesystem read-only for a bounded interval. | `fs` |
 | `filesystem-sync` | Introduces sync failure probabilities (`fail_probability`, `repair_probability`). | `fs` |
 | `hook` | Invokes user hooks registered with `AddFaultHook`. | `rt` |
+
+### Test recovery
+
+Each paired class can fire once per target. Set positive `min_duration_ns`
+and `max_duration_ns` bounds or omit both for 20 ms. The controller restarts
+on the first 10 ms tick at or after the sampled duration, even while new
+injections are paused. A pending pair blocks other scheduled actions on that
+target. Ending a workload during downtime or failing to restart makes the run
+incomplete.
+
+The [durability example](../examples/durability/README.md) demonstrates a
+lost acknowledged write, exact replay and a fix verified by regression replay.
 
 ## Troubleshooting
 

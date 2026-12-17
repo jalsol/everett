@@ -6,39 +6,50 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"sync"
+	"time"
 
+	"github.com/jalsol/everett/internal/testprotocol"
 	"github.com/neria-cloud/gosim"
 	simfs "github.com/neria-cloud/gosim/fs"
 	simnet "github.com/neria-cloud/gosim/net"
 )
 
 type simNode struct {
-	machine gosim.Machine
-	address string
+	machine    gosim.Machine
+	address    string
+	name       string
+	generation int
+	run        *workloadRun
+	exited     chan nodeReturn
+	down       bool
 }
 
 type simWorkloadNodes struct {
 	mu    sync.Mutex
 	nodes map[string]*simNode
+	order []*simNode
 }
 
 type workloadNodes = simWorkloadNodes
 
-func startWorkloadNodes(ctx context.Context, nodes []Node, features []string) (*workloadNodes, error) {
+func startWorkloadNodes(ctx context.Context, nodes []Node, features []string, owner *workloadRun) (*workloadNodes, error) {
 	enabled := make(map[string]bool, len(features))
 	for _, feature := range features {
 		enabled[feature] = true
 	}
 	manager := &workloadNodes{nodes: make(map[string]*simNode, len(nodes))}
 	for _, node := range nodes {
-		nodeCtx, cancel := context.WithCancel(ctx)
+		n := &simNode{name: node.Name, generation: 1, run: owner, exited: make(chan nodeReturn, 1)}
 		run := node.Run
 		machine, err := gosim.NewMachine(gosim.MachineConfig{
 			Label: node.Name,
 			Main: func() {
-				_ = run(nodeCtx)
+				nodeCtx, cancel := context.WithCancel(ctx)
+				err := run(nodeCtx)
 				cancel()
+				n.exited <- nodeReturn{err: err, at: owner.elapsed()}
 			},
 		})
 		if err != nil {
@@ -71,7 +82,10 @@ func startWorkloadNodes(ctx context.Context, nodes []Node, features []string) (*
 		if err := machine.Start(); err != nil {
 			return nil, fmt.Errorf("start workload machine %q: %w", node.Name, err)
 		}
-		manager.nodes[node.Name] = &simNode{machine: machine, address: address}
+		n.machine, n.address = machine, address
+		manager.nodes[node.Name] = n
+		manager.order = append(manager.order, n)
+		n.record("start", "", owner.elapsed())
 	}
 	return manager, nil
 }
@@ -107,7 +121,85 @@ func (n *workloadNodes) Close() {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, node := range n.nodes {
+	for _, node := range n.order {
 		_ = node.machine.Destroy()
+	}
+}
+
+type nodeReturn struct {
+	err error
+	at  time.Duration
+}
+
+func (n *simNode) record(action, reason string, at time.Duration) {
+	fields := map[string]string{"node": n.name, "generation": strconv.Itoa(n.generation)}
+	if reason != "" {
+		fields["reason"] = reason
+	}
+	n.run.mu.Lock()
+	defer n.run.mu.Unlock()
+	n.run.events = append(n.run.events, LifecycleEvent{Name: "node-" + action, Fields: fields, At: at, Virtual: true})
+}
+
+func (n *simNode) terminate(class string) error {
+	n.observeExit()
+	action, stop := "crash", n.machine.Crash
+	if class == testprotocol.FaultNodeStop {
+		action, stop = "stop", n.machine.Stop
+	}
+	if err := stop(); err != nil {
+		return err
+	}
+	n.down = true
+	n.record(action, class, n.run.elapsed())
+	return nil
+}
+
+func (n *simNode) restart() error {
+	n.observeExit()
+	if err := n.machine.Restart(); err != nil {
+		n.record("restart-failed", err.Error(), n.run.elapsed())
+		return fmt.Errorf("restart %s: %w", n.name, err)
+	}
+	n.generation++
+	n.down = false
+	n.record("restart", "", n.run.elapsed())
+	return nil
+}
+
+func (n *simNode) observeExit() {
+	if n.down {
+		return
+	}
+	at := n.run.elapsed()
+	reason := "unexpected return"
+	select {
+	case result := <-n.exited:
+		at = result.at
+		if result.err != nil {
+			reason = result.err.Error()
+		}
+	default:
+		state, err := n.machine.State()
+		if err != nil {
+			n.run.setInvalid("observe %s: %v", n.name, err)
+			return
+		}
+		if state != gosim.Stopped && state != gosim.Crashed {
+			return
+		}
+		reason = "unexpected stop"
+		if state == gosim.Crashed {
+			reason = "unexpected crash"
+		}
+	}
+	n.down = true
+	n.record("exit", reason, at)
+	n.run.setInvalid("node %s generation %d exited at %s: %s", n.name, n.generation, at, reason)
+}
+
+func (n *workloadNodes) observeExits() {
+	for _, node := range n.order {
+		node.observeExit()
 	}
 }
