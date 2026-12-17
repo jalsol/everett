@@ -1,75 +1,79 @@
 # Everett
 
-Everett runs Go applications, tests and functions under a simulated scheduler.
-Give it a package pattern and it generates inputs, varies goroutine schedules
-and saves failures you can replay. You can start with a repository that has
-no tests.
-
-```sh
-everett fuzz ./...
-```
-
-Everett can start a Go HTTP service and send requests through its listener.
-For a library, it can call functions directly. The report tells you which
-path exposed each failure.
+Everett runs Go tests under a simulated scheduler and saves failures you can replay.
+An ordinary test supplies operations and assertions. A scenario workload can also
+request inputs, report coverage and check application properties.
 
 ## Install from source
 
-Use Linux amd64 with Go and a C compiler. Build from this checkout for
-repository exploration. The `v0.2.0` CLI predates `discover` and `fuzz ./...`.
+Use Linux amd64 with a Go toolchain and C compiler. From this checkout run
 
 ```sh
 GOTOOLCHAIN=go1.26.12 go build -o .gosim/bin/everett ./cmd/everett
 export PATH="$PWD/.gosim/bin:$PATH"
 ```
 
-Keep this shell open. Go may download the toolchain and simulator dependencies
-on the first run.
+## Explore existing tests
 
-## Explore a Go module
-
-From the root of a trusted module, preview the targets and then run them.
+From a trusted module, preview the tests and run them under multiple schedules.
 
 ```sh
 everett discover ./... --format text
-everett fuzz ./... --format text
+everett fuzz ./... --runs 100 --format text
+everett fuzz ./checkout --test TestPayment --seeds 1-5 --runs 5
 ```
 
-Discovery reads source without starting the application. Fuzzing builds a
-temporary copy and writes findings under `.gosim/findings/`. You don't need
-to add imports, test files or simulator configuration to your project.
+Everett prepares a temporary copy with GoSim. Ordinary tests need no SDK
+imports. If no tests match, fuzz exits 2. Add a test or ask a coding agent to
+write one that starts the service, exercises operations and checks an invariant.
+Everett never starts services or calls functions on its own.
 
-To focus on one service, use `everett fuzz ./cmd/server`. Everett follows
-routes registered by packages the service imports within the module.
-It only selects standalone tests and functions that match the pattern.
+## Try a mixed campaign
 
-## Try a reproducible failure
-
-In a fresh directory, create a library with one function.
+In a fresh directory, create two tests. The ordinary test checks a known
+value. The workload explores an intentionally incorrect claim about conversion
+to a byte.
 
 ```sh
-go mod init example.com/average
-cat > average.go <<'GO'
-package average
+export GOTOOLCHAIN=go1.26.12 GOWORK=off
+go mod init example.com/bytecheck
+go get github.com/jalsol/everett/scenario@v0.2.0
+cat > byte_test.go <<'GO'
+package bytecheck
 
-func Mean(total, count int) int { return total / count }
+import (
+    "context"
+    "testing"
+
+    "github.com/jalsol/everett/scenario"
+)
+
+func TestByte(t *testing.T) {
+    if int(byte(255)) != 255 {
+        t.Fatal("lost a valid byte")
+    }
+}
+
+func TestRoundTrip(t *testing.T) {
+    scenario.RunWorkload(t, scenario.Workload{
+        Properties: []scenario.Property{{ID: "round-trip", Kind: scenario.Always}},
+        Run: func(_ context.Context, w *scenario.WorkloadContext) error {
+            n := w.Int(0, 511)
+            w.Always("round-trip", int(byte(n)) == n)
+            return nil
+        },
+    })
+}
 GO
-everett fuzz ./... --format text
+go test .
+everett fuzz ./... --runs 20 --format text
 ```
 
-The first call uses zero for both arguments. Everett reruns the division by
-zero twice, reports a **component** finding and exits with code `1`. Run the
-printed replay command before editing the code.
+Plain Go uses the lower bound. Everett can choose a value above 255.
+A confirmed violation exits 1. Run the printed replay command before editing.
+Change the upper bound to 255 only for new campaigns. For regression replay,
+keep the input range and fix the operation being tested.
 
-A direct call shows that `Mean(0, 0)` panics. Whether a real caller can pass
-an empty collection is a separate question. Look for an **application**
-finding to see a failure reached through the running service.
-
-## Where to go next
-
-- [User manual](docs/user-manual.md) covers supported targets, budgets, exit codes and replay.
-- [Scenario SDK](docs/scenario-sdk.md) shows how to check a rule Everett cannot infer, such as whether a conversion preserves a value.
-- [Environment faults](docs/user-manual.md#environment-faults) explains how to interrupt a simulated network link or crash a machine.
-
-To run Everett's own test suite from this checkout, use
-`GOTOOLCHAIN=go1.26.12 go test ./...`.
+See the [user manual](docs/user-manual.md) for budgets, replay and fault
+profiles, and the [SDK guide](docs/scenario-sdk.md) for workload authoring.
+Run Everett's own suite with `GOTOOLCHAIN=go1.26.12 go test ./...`.

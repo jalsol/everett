@@ -3,13 +3,12 @@
 package replay
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"slices"
-
 	"strconv"
 	"strings"
 	"time"
@@ -104,40 +103,6 @@ func ParseSimulationSeeds(spec string) ([]int64, error) {
 	return seeds, nil
 }
 
-// RunProgram runs a bounded campaign over an ordinary Go test workload.
-func RunProgram(ctx context.Context, request Request) (Summary, error) {
-	options := request.Program
-	if options == nil {
-		return Summary{}, errors.New("fuzz requires a program request")
-	}
-	if options.Runs < 1 || options.WallTime <= 0 || len(options.Seeds) == 0 {
-		return Summary{}, errors.New("fuzz requires positive run and wall budgets and a simulation seed")
-	}
-	worker, err := prepareProgramWorker(ctx, options.Project)
-	if err != nil {
-		return Summary{}, err
-	}
-	if options.Output == "" {
-		options.Output = ".gosim/findings"
-	}
-	if err := os.MkdirAll(options.Output, 0o755); err != nil {
-		return Summary{}, err
-	}
-	if options.FaultProfile != nil {
-		if err := options.FaultProfile.ValidateFeatures(worker.Identity.Features); err != nil {
-			return Summary{}, err
-		}
-	}
-	resolved := *options
-	resolved.Project = worker.Target
-	campaign := runProgramCampaign(ctx, worker, resolved)
-	findings, err := retainProgramFindings(ctx, worker.run, campaign, options.Output)
-	if err != nil {
-		return Summary{}, err
-	}
-	return programCampaignSummary(&campaign, findings), nil
-}
-
 func programCampaignSummary(campaign *ProgramCampaignReport, findings []FindingReport) Summary {
 	code, reason := programVerdictResult(campaign.Verdicts)
 	confirmed := false
@@ -172,10 +137,6 @@ func catalogFromVerdicts(verdicts []Verdict) []string {
 	return names
 }
 
-func runProgramCampaign(ctx context.Context, worker *programWorker, options ProgramRequest) ProgramCampaignReport {
-	return runProgramCampaignWith(ctx, worker.Target, worker.Identity.Features, options, worker.run)
-}
-
 type programRunFunc func(context.Context, testprotocol.WorkloadRequest) (ProgramResult, error)
 
 type programParent struct {
@@ -193,15 +154,29 @@ type programGuidanceState struct {
 }
 
 func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []string, options ProgramRequest, run programRunFunc) (report ProgramCampaignReport) {
-	report = ProgramCampaignReport{
-		Project: target, CampaignSeed: options.CampaignSeed,
-		Seeds: slices.Clone(options.Seeds), Policy: options.Policy,
-		Exhaustive: false,
-	}
 	started := time.Now()
 	defer func() { report.ElapsedNS = time.Since(started).Nanoseconds() }()
 	ctx, cancel := context.WithTimeout(ctx, options.WallTime)
 	defer cancel()
+	step, finish := newSearch(target, features, options, run, &report)
+	for report.Runs < options.Runs && report.Stop == "" {
+		if ctx.Err() != nil {
+			report.Stop = "wall-time-limit"
+			break
+		}
+		step(ctx)
+	}
+	finish()
+	return report
+}
+
+// Each selected test owns its corpus and catalog across round-robin turns.
+func newSearch(target ProjectTest, features []string, options ProgramRequest, run programRunFunc, report *ProgramCampaignReport) (step func(context.Context), finish func()) {
+	*report = ProgramCampaignReport{
+		Project: target, CampaignSeed: options.CampaignSeed,
+		Seeds: slices.Clone(options.Seeds), Policy: options.Policy,
+		Exhaustive: false,
+	}
 	inputSeed := options.InputSeed
 	if inputSeed == 0 {
 		inputSeed = options.CampaignSeed
@@ -213,11 +188,8 @@ func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []
 	seenDecisions := make(map[string]bool)
 	seenSeeds := make(map[int64]bool)
 	guidance := make(map[string]programGuidanceState)
-	for runIndex := 0; runIndex < options.Runs; runIndex++ {
-		if ctx.Err() != nil {
-			report.Stop = "wall-time-limit"
-			break
-		}
+	step = func(ctx context.Context) {
+		runIndex := report.Runs
 		rng := rand.New(rand.NewPCG(options.CampaignSeed, uint64(runIndex+1)))
 		runInputSeed := inputSeed
 		var decisions []testprotocol.Decision
@@ -233,7 +205,10 @@ func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []
 			parent := selectProgramParent(corpus, runIndex, rng, options.Policy)
 			decisions = mutateProgramDecisions(corpus[parent].decisions, rng)
 		}
-		seed := options.Seeds[runIndex%len(options.Seeds)]
+		seed := int64(options.CampaignSeed) + int64(runIndex)
+		if len(options.Seeds) > 0 {
+			seed = options.Seeds[runIndex%len(options.Seeds)]
+		}
 		seenSeeds[seed] = true
 		history := ProgramHistory{Seed: seed, InputSeed: runInputSeed}
 		result, err := run(ctx, testprotocol.WorkloadRequest{
@@ -268,30 +243,29 @@ func runProgramCampaignWith(ctx context.Context, target ProjectTest, features []
 			}
 		}
 		report.Histories = append(report.Histories, history)
-		if report.Stop == "rejected-catalog" {
-			break
+	}
+	finish = func() {
+		report.Verdicts = aggregateProgramVerdicts(catalog.properties, report.Histories, report.Stop == "")
+		report.Coverage = programCoverage(seenDecisions, seenCoverage, seenFaults, guidance, seenSeeds)
+		switch {
+		case report.Stop != "":
+		case report.Runs == options.Runs:
+			report.Stop = "run-limit"
+		}
+		if report.Stop == "wall-time-limit" {
+			remaining := options.Runs - report.Runs + len(corpus)
+			if remaining < 1 {
+				remaining = 1
+			}
+			report.Remaining = remaining
+		} else if report.Stop == "run-limit" {
+			report.Remaining = len(corpus)
+			if report.Remaining < 1 {
+				report.Remaining = 1
+			}
 		}
 	}
-	report.Verdicts = aggregateProgramVerdicts(catalog.properties, report.Histories, report.Stop == "")
-	report.Coverage = programCoverage(seenDecisions, seenCoverage, seenFaults, guidance, seenSeeds)
-	switch {
-	case report.Stop != "":
-	case report.Runs == options.Runs:
-		report.Stop = "run-limit"
-	}
-	if report.Stop == "wall-time-limit" {
-		remaining := options.Runs - report.Runs + len(corpus)
-		if remaining < 1 {
-			remaining = 1
-		}
-		report.Remaining = remaining
-	} else if report.Stop == "run-limit" {
-		report.Remaining = len(corpus)
-		if report.Remaining < 1 {
-			report.Remaining = 1
-		}
-	}
-	return report
+	return step, finish
 }
 
 func programHasSignal(corpus []programParent) bool {
@@ -434,4 +408,13 @@ func programCoverage(decisions, coverage, faults map[string]bool, guidance map[s
 		InputDecisions: len(decisions), CoveragePoints: sortedKeys(coverage),
 		Faults: sortedKeys(faults), Guidance: sortedKeys(guidance), Seeds: sortedKeys(seeds),
 	}
+}
+
+func sortedKeys[K cmp.Ordered, V any](values map[K]V) []K {
+	keys := make([]K, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
 }

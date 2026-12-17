@@ -3,276 +3,14 @@
 package replay
 
 import (
-	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
 
-type repoFailure struct {
-	Origin    string `json:"origin"`
-	Target    string `json:"target"`
-	Class     string `json:"class"`
-	Signature string `json:"signature"`
-	Detail    string `json:"detail,omitempty"`
-	Frame     string `json:"frame,omitempty"`
-}
-
-type repoAttemptResult struct {
-	Target         RepoTarget
-	Case           RepoCaseData
-	Outcome        repoRunOutcome
-	Response       *RepoWorkerResponse
-	Status         string
-	Reason         string
-	Failures       []repoFailure
-	Startup        string
-	StartupError   string
-	Requests       []RepoRequestResult
-	Events         []RepoEvent
-	BuildDigest    string
-	ReplayRevision string
-}
-
 var repoHexPattern = regexp.MustCompile(`0x[0-9a-fA-F]+`)
-
-func executeRepoAttempt(ctx context.Context, worker *repoWorker, target RepoTarget, caseData RepoCaseData, timeout time.Duration) repoAttemptResult {
-	var outcome repoRunOutcome
-	var response *RepoWorkerResponse
-	var frameErr error
-	if target.Origin == RepoTest {
-		outcome = worker.runTest(ctx, target.Name, caseData.Seed, nil, timeout)
-	} else {
-		request := RepoWorkerRequest{Version: repoWorkerProtocol, Kind: caseData.Kind, Seed: caseData.Seed}
-		request.HTTP = caseData.HTTP
-		request.Call = caseData.Call
-		env, err := repoRequestEnv(request)
-		if err != nil {
-			return repoAttemptResult{
-				Target: target, Case: caseData, Status: "incomplete",
-				Reason: "harness request: " + err.Error(),
-			}
-		}
-		outcome = worker.runTest(ctx, repoHarnessTestName, caseData.Seed, env, timeout)
-		responseValue, err := repoFrame(outcome.Log)
-		if err == nil {
-			response = &responseValue
-		} else {
-			frameErr = err
-		}
-	}
-	return classifyRepoAttempt(target, caseData, outcome, response, frameErr)
-}
-
-func classifyRepoAttempt(target RepoTarget, caseData RepoCaseData, outcome repoRunOutcome, response *RepoWorkerResponse, frameErr error) repoAttemptResult {
-	result := repoAttemptResult{
-		Target: target, Case: caseData, Outcome: outcome, Response: response,
-		Status: "completed", BuildDigest: outcome.BuildDigest, ReplayRevision: outcome.ReplayRevision,
-	}
-	if outcome.TimedOut {
-		result.Status = "incomplete"
-		result.Reason = "worker timed out"
-		return result
-	}
-	if target.Origin == RepoTest {
-		return classifyRepoTestAttempt(result)
-	}
-	if response != nil && response.Invalid != "" {
-		result.Status = "incomplete"
-		result.Reason = "harness error: " + response.Invalid
-		return result
-	}
-	if response != nil {
-		if response.Kind != caseData.Kind || response.Seed != caseData.Seed {
-			result.Status = "incomplete"
-			result.Reason = "harness response identity mismatch"
-			return result
-		}
-	}
-	if response == nil {
-		if class, signature, detail, ok := repoRuntimeDiagnostic(
-			outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err); ok &&
-			(outcome.Failed || outcome.WorkerLost || outcome.ProcessError != "" || outcome.Err != "") {
-			result.Status = "completed"
-			result.Failures = append(result.Failures, repoFailure{
-				Origin: target.Origin, Target: target.ID, Class: class, Signature: signature, Detail: detail,
-			})
-			return result
-		}
-		if outcome.WorkerLost || outcome.ProcessError != "" {
-			result.Status = "incomplete"
-			result.Reason = "unexplained worker loss: " + outcome.ProcessError
-			return result
-		}
-		if outcome.Failed || outcome.Err != "" {
-			result.Status = "incomplete"
-			message := outcome.Err
-			if message == "" {
-				message = "worker test failed without a response frame"
-			}
-			if frameErr != nil {
-				message += ": " + frameErr.Error()
-			}
-			result.Reason = "harness error: " + message
-			return result
-		}
-		result.Status = "incomplete"
-		result.Reason = "missing repository response frame"
-		if frameErr != nil {
-			result.Reason += ": " + frameErr.Error()
-		}
-		return result
-	}
-	switch target.Origin {
-	case RepoApplication:
-		return classifyRepoHTTP(result)
-	case RepoComponent:
-		return classifyRepoComponent(result)
-	}
-	return result
-}
-
-func classifyRepoTestAttempt(result repoAttemptResult) repoAttemptResult {
-	outcome := result.Outcome
-	if outcome.Failed {
-		if class, signature, detail, ok := repoRuntimeDiagnostic(outcome.Stderr + "\n" + string(outcome.Log) + "\n" + outcome.Err); ok {
-			result.Status = "completed"
-			result.Failures = append(result.Failures, repoFailure{
-				Origin: RepoTest, Target: result.Target.ID, Class: class, Signature: signature, Detail: detail,
-			})
-			return result
-		}
-		result.Status = "completed"
-		signature := repoTestFailureSignature(outcome.Log, result.Target.Name, outcome.Err)
-		result.Failures = append(result.Failures, repoFailure{
-			Origin: RepoTest, Target: result.Target.ID, Class: "test-failure",
-			Signature: signature, Detail: signature,
-		})
-		return result
-	}
-	if outcome.WorkerLost || outcome.ProcessError != "" {
-		result.Status = "incomplete"
-		result.Reason = "unexplained worker loss: " + outcome.ProcessError
-		return result
-	}
-	if outcome.Err != "" {
-		result.Status = "incomplete"
-		result.Reason = "test worker error: " + outcome.Err
-		return result
-	}
-	if repoTestSkipped(outcome.Log, result.Target.Name) {
-		result.Status = "skipped"
-		result.Reason = "test reported a skip"
-		return result
-	}
-	return result
-}
-
-func classifyRepoHTTP(result repoAttemptResult) repoAttemptResult {
-	httpResult := result.Response.HTTP
-	if httpResult == nil {
-		result.Status = "incomplete"
-		result.Reason = "harness response has no HTTP evidence"
-		return result
-	}
-	result.Startup = httpResult.Startup
-	result.StartupError = httpResult.Error
-	result.Requests = httpResult.Requests
-	result.Events = httpResult.Events
-	switch httpResult.Startup {
-	case "ready":
-	case "timeout":
-		result.Status = "blocked"
-		result.Reason = "application startup timed out before listening"
-		return result
-	case "exit":
-		result.Status = "blocked"
-		result.Reason = "application exited before listening"
-		if httpResult.Error != "" {
-			result.Reason += ": " + httpResult.Error
-		}
-		return result
-	case "listen-error":
-		result.Status = "blocked"
-		result.Reason = "application listener failed"
-		if httpResult.Error != "" {
-			result.Reason += ": " + httpResult.Error
-		}
-		return result
-	case "harness-error":
-		result.Status = "incomplete"
-		result.Reason = "harness error: " + httpResult.Error
-		return result
-	default:
-		result.Status = "incomplete"
-		result.Reason = "application startup did not complete: " + httpResult.Startup
-		return result
-	}
-	seen := make(map[string]bool)
-	for _, event := range httpResult.Events {
-		if event.Kind != "panic" {
-			continue
-		}
-		signature := event.Route + "|" + normalizeRepoText(event.Value)
-		if seen[signature] {
-			continue
-		}
-		seen[signature] = true
-		result.Failures = append(result.Failures, repoFailure{
-			Origin: RepoApplication, Target: result.Target.ID, Class: "panic",
-			Signature: signature, Detail: fmt.Sprintf("handler panic on %s: %s", event.Route, event.Value),
-		})
-	}
-	if len(result.Failures) == 0 {
-		if class, signature, detail, ok := repoRuntimeDiagnostic(
-			result.Outcome.Stderr + "\n" + string(result.Outcome.Log) + "\n" + result.Outcome.Err); ok &&
-			(result.Outcome.Failed || result.Outcome.WorkerLost || result.Outcome.ProcessError != "" || result.Outcome.Err != "") {
-			result.Failures = append(result.Failures, repoFailure{
-				Origin: RepoApplication, Target: result.Target.ID, Class: class, Signature: signature, Detail: detail,
-			})
-		}
-	}
-	return result
-}
-
-func classifyRepoComponent(result repoAttemptResult) repoAttemptResult {
-	if len(result.Response.Calls) == 0 {
-		result.Status = "incomplete"
-		result.Reason = "harness response has no call evidence"
-		return result
-	}
-	for _, call := range result.Response.Calls {
-		if call.Invalid != "" {
-			result.Status = "incomplete"
-			result.Reason = "harness call error: " + call.Invalid
-			return result
-		}
-		if call.Panic != "" {
-			signature := result.Target.Name + "|" + normalizeRepoText(call.Panic)
-			if call.Frame != "" {
-				signature += "|" + repoFrameName(call.Frame)
-			}
-			result.Failures = append(result.Failures, repoFailure{
-				Origin: RepoComponent, Target: result.Target.ID, Class: "panic",
-				Signature: signature, Detail: fmt.Sprintf("direct call to %s panicked: %s", result.Target.Name, call.Panic),
-				Frame: call.Frame,
-			})
-		}
-	}
-	return result
-}
-
-func repoFrameName(frame string) string {
-	frame = strings.TrimSpace(frame)
-	if index := strings.LastIndex(frame, "/"); index >= 0 {
-		return frame[index+1:]
-	}
-	return frame
-}
 
 func normalizeRepoText(text string) string {
 	text = repoHexPattern.ReplaceAllString(text, "0x")
@@ -310,7 +48,7 @@ func repoLogLines(log []byte) []string {
 func repoRuntimeDiagnostic(text string) (string, string, string, bool) {
 	for _, line := range repoLogLines([]byte(text)) {
 		lower := strings.ToLower(line)
-		if strings.Contains(lower, "all goroutines are asleep") && strings.Contains(lower, "deadlock") {
+		if strings.HasPrefix(lower, "all goroutines blocked") || strings.Contains(lower, "all goroutines are asleep") && strings.Contains(lower, "deadlock") {
 			return "deadlock", "deadlock", line, true
 		}
 	}
@@ -326,8 +64,7 @@ func repoRuntimeDiagnostic(text string) (string, string, string, bool) {
 	}
 	for _, line := range repoLogLines([]byte(text)) {
 		lower := strings.ToLower(line)
-		if strings.Contains(lower, "panic:") && !strings.Contains(lower, "http: panic serving") &&
-			!strings.Contains(lower, "panic serving") {
+		if strings.Contains(lower, "panic:") {
 			line = normalizeRepoText(line)
 			return "panic", line, line, true
 		}
@@ -388,17 +125,8 @@ func repoTestFailureSignature(log []byte, testName, errText string) string {
 
 func repoTestSkipped(log []byte, testName string) bool {
 	for _, line := range repoLogLines(log) {
-		if strings.Contains(line, "--- SKIP:") && (strings.Contains(line, testName) || testName == "") {
-			return true
-		}
-	}
-	return false
-}
-
-func containsRepoFailure(failures []repoFailure, want repoFailure) bool {
-	for _, failure := range failures {
-		if failure.Origin == want.Origin && failure.Target == want.Target &&
-			failure.Class == want.Class && failure.Signature == want.Signature {
+		_, name, ok := strings.Cut(line, "--- SKIP: ")
+		if ok && len(strings.Fields(name)) > 0 && strings.Fields(name)[0] == testName {
 			return true
 		}
 	}

@@ -12,7 +12,6 @@ type Request struct {
 	Mode       string
 	Artifact   string
 	Output     string
-	Program    *ProgramRequest
 	Repository *RepositoryRequest
 }
 

@@ -118,8 +118,8 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 		return ProgramResult{}, fmt.Errorf("close GoSim worker input: %w", err)
 	}
 	_ = stdout.Close()
-	if err := cmd.Wait(); err != nil && runCtx.Err() != nil {
-		return ProgramResult{}, fmt.Errorf("incomplete worker run: %w", runCtx.Err())
+	if err := cmd.Wait(); err != nil {
+		return ProgramResult{}, fmt.Errorf("incomplete worker run: %w", err)
 	}
 	if runCtx.Err() != nil {
 		return ProgramResult{}, fmt.Errorf("incomplete worker run: %w", runCtx.Err())
@@ -127,16 +127,36 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	if result.Seed != request.Seed || result.BuildDigest != w.Digest || result.ReplayRevision == "" {
 		return ProgramResult{}, errors.New("incomplete worker run: result identity mismatch")
 	}
-	if result.Failed || result.Err != "" {
-		message := result.Err
-		if message == "" {
-			message = "worker test failed"
+	var response testprotocol.WorkloadResponse
+	skipped := !result.Failed && repoTestSkipped(result.LogOutput, request.Test)
+	if bytes.Contains(result.LogOutput, []byte(testprotocol.WorkloadResponseMarker)) {
+		response, err = testprotocol.MarkedWorkloadResponse(result.LogOutput)
+		if err != nil {
+			return ProgramResult{}, fmt.Errorf("incomplete worker run: %w", err)
 		}
-		return ProgramResult{}, fmt.Errorf("incomplete worker run: %s", message)
-	}
-	response, err := testprotocol.MarkedWorkloadResponse(result.LogOutput)
-	if err != nil {
-		return ProgramResult{}, fmt.Errorf("incomplete worker run: %w", err)
+		if result.Failed || result.Err != "" {
+			return ProgramResult{}, fmt.Errorf("SDK worker failed: %s", result.Err)
+		}
+	} else {
+		// GoSim v0.9.2 spells its panic abort "paniced". Treat other
+		// worker errors (including virtual timeouts) as incomplete.
+		if result.Err != "" && result.Err != "test failed" && result.Err != "paniced" {
+			if _, _, _, ok := repoRuntimeDiagnostic(result.Err); !ok {
+
+				return ProgramResult{}, fmt.Errorf("incomplete worker run: %s", result.Err)
+			}
+		}
+		result.Failed = result.Failed || result.Err != ""
+		response.Test = request.Test
+		detail := ""
+		if result.Failed {
+			detail = repoTestFailureSignature(result.LogOutput, request.Test, result.Err)
+			if class, _, msg, ok := repoRuntimeDiagnostic(string(result.LogOutput) + "\n" + result.Err); ok {
+				detail = class + ": " + msg
+			}
+		}
+		response.Properties = []testprotocol.Property{{ID: "go-test", Kind: "always"}}
+		response.Evaluations = []testprotocol.Evaluation{{Property: "go-test", Kind: "always", Condition: !result.Failed, Detail: detail}}
 	}
 	if response.Test != w.Target.Name {
 		return ProgramResult{}, errors.New("incomplete worker run: response test name mismatch")
@@ -146,6 +166,7 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	}
 	program := ProgramRun{
 		Version:      programArtifactVersion,
+		Skipped:      skipped,
 		Test:         w.Target,
 		Seed:         request.Seed,
 		InputSeed:    request.InputSeed,
@@ -165,8 +186,8 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 	}}, true)
 	program.Checksum = program.checksum()
 	identity := Identity{
-		TestID:         w.Target.Name,
-		BuildDigest:    result.BuildDigest,
+		TestID:      w.Target.Name,
+		BuildDigest: result.BuildDigest, SourceDigest: w.SourceDigest,
 		ReplayRevision: result.ReplayRevision,
 		Toolchain:      w.Identity.Toolchain,
 		Target:         w.Identity.SimulationOS + "/" + w.Identity.SimulationArch,

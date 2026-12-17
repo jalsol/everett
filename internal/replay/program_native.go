@@ -3,23 +3,13 @@
 package replay
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-
-	"golang.org/x/mod/modfile"
 )
 
 const (
@@ -86,132 +76,11 @@ type programWorker struct {
 }
 
 type gosimWorker struct {
-	PackageDir string
-	Binary     string
-	Identity   gosimIdentity
-	Digest     string
-}
-
-// prepareProgramWorker validates a module's GoSim opt-in and resolves its test worker.
-func prepareProgramWorker(ctx context.Context, target ProjectTest) (*programWorker, error) {
-	if !strings.HasPrefix(target.Name, "Test") || strings.Contains(target.Name, "/") {
-		return nil, fmt.Errorf("select one top-level Go test, for example --test TestOrder")
-	}
-	if target.Package == "" {
-		target.Package = "."
-	}
-	list := newCommand(ctx, "go", "list", "-json", "--", target.Package)
-	var listErrors limitedTestLog
-	list.Stderr = &listErrors
-	data, err := list.Output()
-	if err != nil {
-		return nil, fmt.Errorf("resolve test package %q: %w: %s", target.Package, err, strings.TrimSpace(listErrors.String()))
-	}
-	var pkg struct {
-		Dir        string
-		ImportPath string
-		Module     *struct{ Dir, Path string }
-	}
-	if err := json.Unmarshal(data, &pkg); err != nil || pkg.Dir == "" || pkg.ImportPath == "" {
-		return nil, fmt.Errorf("--package must resolve to exactly one Go package")
-	}
-	if pkg.Module == nil || pkg.Module.Dir == "" || pkg.Module.Path == "" {
-		return nil, fmt.Errorf("package %s is not inside a Go module; run everett fuzz from the workload module", pkg.ImportPath)
-	}
-	if err := validateModuleOptIn(pkg.Module.Dir); err != nil {
-		return nil, err
-	}
-	if err := findTestFunction(pkg.Dir, target.Name); err != nil {
-		return nil, fmt.Errorf("test %s in package %s: %w", target.Name, pkg.ImportPath, err)
-	}
-	target.Package = pkg.ImportPath
-	worker := &programWorker{Target: target}
-	worker.PackageDir = pkg.Dir
-	if err := worker.resolve(ctx, target.Package, pkg.Module.Dir, nil); err != nil {
-		return nil, err
-	}
-	return worker, nil
-}
-
-func validateModuleOptIn(moduleDir string) error {
-	data, err := os.ReadFile(filepath.Join(moduleDir, "go.mod"))
-	if err != nil {
-		return fmt.Errorf("read module go.mod: %w", err)
-	}
-	file, err := modfile.Parse("go.mod", data, nil)
-	if err != nil {
-		return fmt.Errorf("parse module go.mod: %w", err)
-	}
-	hasTool := slices.ContainsFunc(file.Tool, func(tool *modfile.Tool) bool {
-		return tool.Path == gosimToolPath
-	})
-	if !hasTool {
-		return fmt.Errorf("module %s must declare `tool %s` in go.mod; run `go get -tool %s@v0.9.2`", file.Module.Mod.Path, gosimToolPath, gosimToolPath)
-	}
-	hasRequire := slices.ContainsFunc(file.Require, func(required *modfile.Require) bool {
-		return required.Mod.Path == gosimModulePath
-	})
-	if !hasRequire {
-		return fmt.Errorf("module %s must require %s; run `go get %s@v0.9.2`", file.Module.Mod.Path, gosimModulePath, gosimModulePath)
-	}
-	config, err := os.ReadFile(filepath.Join(moduleDir, "gosim.json"))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("module %s needs gosim.json with schema 2 and features [\"rt\"]", file.Module.Mod.Path)
-		}
-		return fmt.Errorf("read gosim.json: %w", err)
-	}
-	var wire struct {
-		Schema       int      `json:"schema"`
-		Features     []string `json:"features"`
-		SimulationOS string   `json:"simulation_os"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(config))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
-		return fmt.Errorf("decode gosim.json: %w", err)
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("gosim.json must contain exactly one JSON object")
-	}
-	if wire.Schema != 2 {
-		return fmt.Errorf("gosim.json schema must be 2")
-	}
-	if len(wire.Features) == 0 || !slices.Contains(wire.Features, "rt") {
-		return fmt.Errorf("gosim.json features must include \"rt\"")
-	}
-	for _, feature := range wire.Features {
-		if feature != "rt" && feature != "fs" && feature != "net" {
-			return fmt.Errorf("gosim.json has unknown feature %q", feature)
-		}
-	}
-	if wire.SimulationOS != "" && wire.SimulationOS != "linux" {
-		return fmt.Errorf("gosim.json simulation_os must be linux, got %q", wire.SimulationOS)
-	}
-	return nil
-}
-
-func findTestFunction(packageDir, name string) error {
-	entries, err := os.ReadDir(packageDir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(packageDir, entry.Name()), nil, 0)
-		if err != nil {
-			return err
-		}
-		for _, declaration := range file.Decls {
-			function, ok := declaration.(*ast.FuncDecl)
-			if ok && function.Recv == nil && function.Name.Name == name {
-				return nil
-			}
-		}
-	}
-	return fmt.Errorf("%q was not found; add a top-level test or check --test", name)
+	PackageDir   string
+	Binary       string
+	Identity     gosimIdentity
+	Digest       string
+	SourceDigest string
 }
 
 // resolve builds only on a cache miss. A nil environment inherits the caller's.
@@ -263,6 +132,23 @@ func (w *gosimWorker) lookup(ctx context.Context, pkg, dir string, env []string)
 	if err != nil {
 		return err
 	}
+	// GoSim's handshake digest identifies the runtime configuration. Also
+	// bind exact replay to the selected sources, independent of the temporary root.
+	normalized := make(map[string]string, len(result.Sources))
+	for path, value := range result.Sources {
+		if repoWithin(dir, path) && !repoWithin(filepath.Join(dir, ".gosim"), path) {
+			normalized[filepath.ToSlash(mustRel(dir, path))] = value
+		}
+	}
+	if len(normalized) == 0 {
+		return fmt.Errorf("GoSim returned no source identity for %s", pkg)
+	}
+	data, err := json.Marshal(normalized)
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256(data)
+	w.SourceDigest = hex.EncodeToString(hash[:])
 	w.Binary, w.Identity, w.Digest = result.Binary, result.Identity, digest
 	return nil
 }

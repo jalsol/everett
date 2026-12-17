@@ -7,52 +7,64 @@ Explore a Go module without user-authored workloads and report exactly how each 
 ## Requirements
 
 ### Requirement: Preview and select targets
-Everett SHALL accept a Go package pattern for discover and fuzz, with stable identities for applications, ordinary tests and component functions. Discovery SHALL execute no target code.
+Discovery and fuzzing SHALL select top-level Go tests including ordinary tests and scenario workloads by package pattern and optional exact test name. Discovery SHALL return stable package-qualified identities without running target code. Everett SHALL NOT generate application traffic or direct function calls.
 
 #### Scenario: Preview a module
-- **WHEN** a user runs `everett discover ./...` twice on unchanged sources
-- **THEN** both lists show the same ordered targets and unsupported signatures with reasons, without running initializers
+- **WHEN** a package contains an ordinary test, a workload test and an HTTP server
+- **THEN** discover lists each test once without starting the server and fuzz selects those same tests
 
 #### Scenario: Explicit workload
-- **WHEN** a user supplies both a pattern and --test
-- **THEN** Everett rejects the ambiguity and describes the two valid modes
+- **WHEN** two packages contain TestCheckout and the pattern selects both with --test TestCheckout
+- **THEN** both matching tests are selected independently and unrelated tests are excluded
+
+#### Scenario: Empty selection
+- **WHEN** no matching tests exist
+- **THEN** fuzz exits 2, explains that nothing ran and suggests adding a Go test or scenario workload
 
 ### Requirement: Disposable preparation
-Repository campaigns SHALL work without Everett imports, configuration or tests and preserve original sources, module metadata and configuration.
+Everett SHALL run eligible ordinary tests without requiring SDK imports or project configuration and preserve original sources, module metadata and configuration for both test kinds.
 
 #### Scenario: Clean module
-- **WHEN** a campaign finishes or is cancelled in a module without tests
-- **THEN** no generated test, simulator configuration or module edits remain in the checkout
+- **WHEN** a campaign is cancelled during execution
+- **THEN** temporary simulation preparation leaves no changes to project files
 
 ### Requirement: Best effort scheduling
-Everett SHALL prioritize applications, continue independent targets after startup failure and share run and wall limits across the campaign.
+Everett SHALL share run and wall limits across tests, vary simulation seeds for both kinds, mutate SDK-requested inputs within each workload and continue independent tests after a blocked target.
+
+#### Scenario: Ordinary tests alone
+- **WHEN** a single ordinary test runs with multiple seeds and sufficient budget
+- **THEN** it runs under each selected seed with normal assertions, cleanup and skip behavior
+
+#### Scenario: Mixed campaign
+- **WHEN** an ordinary test and a workload requesting integers share a sufficient budget
+- **THEN** both receive repeated executions and only the workload receives generated integer decisions
 
 #### Scenario: Missing database
-- **WHEN** a server requires unavailable PostgreSQL and independent targets fit the budget
-- **THEN** the report identifies blocked startup, runs ordinary Go tests with multiple seeds and exercises eligible functions with bounded inputs including zero
+- **WHEN** a test is blocked by unavailable PostgreSQL and budget remains
+- **THEN** Everett reports the block and continues independent tests
 
 #### Scenario: Exhaustion
-- **WHEN** the campaign reaches its limit
-- **THEN** the report separates unattempted targets from completed, blocked, skipped and incomplete targets and identifies the reason for each gap
+- **WHEN** one package cannot start or the budget expires
+- **THEN** the report distinguishes blocked, incomplete, skipped, unattempted and completed tests and records reasons for gaps
 
 ### Requirement: Attributable outcomes
-Everett SHALL label findings by application, test or component origin and require two matching reruns of an attributable panic, runtime failure, runtime-reported deadlock or test failure. Timeouts, unexplained worker loss and harness faults SHALL remain incomplete.
+Everett SHALL identify findings by package and test and require two matching reruns for attributable panics, runtime failures, runtime-reported deadlocks, test failures or property violations. Timeouts, worker loss and harness faults SHALL remain incomplete.
 
 #### Scenario: Direct function panic
-- **WHEN** a generated zero divisor causes the same panic in both reruns
-- **THEN** the report labels it a component finding without claiming application reachability and exits 1
+- **WHEN** a function would panic on zero but no selected test calls it with zero
+- **THEN** Everett makes no synthetic call and reports no finding for that input
 
 #### Scenario: Ordinary test
-- **WHEN** a schedule-dependent test assertion repeats twice under the original seed
-- **THEN** the report names the test and labels the finding as test origin
+- **WHEN** a test assertion or workload violation repeats on both confirmation runs
+- **THEN** Everett reports the failing test and evidence and exits 1
 
 #### Scenario: No confirmed findings
-- **WHEN** a campaign finishes without a confirmed finding
-- **THEN** it exits 2 if nothing ran or a selected runnable target was blocked or incomplete, otherwise 0, and lists gaps even on success
+- **WHEN** no failure is confirmed
+- **THEN** Everett exits 2 if nothing ran or selected runnable work was blocked or incomplete, otherwise 0
 
-### Requirement: Replay generated findings
-Everett SHALL print a replay command and preserve generated execution identity, concrete inputs and seed for each confirmed finding.
+### Requirement: Replay authored tests
+Everett SHALL print a replay command and preserve test identity, build, simulation settings, seed and ordered decisions for confirmed findings under the program replay contract.
 
-#### Scenario: Temporary workspace removed
-- **WHEN** exact replay runs after cleanup
-- **THEN** it reconstructs the original case on a matching build and rejects changed build identity before execution
+#### Scenario: Fresh workspace
+- **WHEN** exact replay runs after temporary preparation has been removed
+- **THEN** Everett reproduces the test on a matching build with recorded decisions, empty for ordinary tests, and rejects changed build identity before execution

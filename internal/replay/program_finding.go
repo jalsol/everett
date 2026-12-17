@@ -41,6 +41,12 @@ func programViolations(program ProgramRun) []ViolationSignature {
 		}
 		signature := ViolationSignature{Property: verdict.Name}
 		signature.Detail = verdict.Property.Detail
+		for _, e := range program.Evaluations {
+			if e.Property == verdict.Name && !e.Condition && e.Detail != "" {
+				signature.Detail = e.Detail
+				break
+			}
+		}
 		result = append(result, signature)
 	}
 	return result
@@ -67,6 +73,7 @@ func compareProgramEvidence(discovery, replay ProgramResult) error {
 
 func compatibleProgramIdentity(left, right Identity) bool {
 	return left.TestID == right.TestID && left.BuildDigest == right.BuildDigest &&
+		(left.SourceDigest == "" || left.SourceDigest == right.SourceDigest) &&
 		left.ReplayRevision == right.ReplayRevision && left.Toolchain == right.Toolchain &&
 		left.Target == right.Target && slices.Equal(left.Features, right.Features) &&
 		left.FixtureDigest == right.FixtureDigest && left.Seed == right.Seed &&

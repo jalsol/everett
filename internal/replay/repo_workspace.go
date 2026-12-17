@@ -4,55 +4,39 @@ package replay
 
 import (
 	"context"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/version"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"golang.org/x/mod/modfile"
 )
 
 const (
-	repoGoToolchain  = "go1.26.9"
-	repoGoDirective  = "1.26.0"
-	gosimVersion     = "v0.9.2"
-	repoFindingsName = "everett-"
+	repoGoToolchain = "go1.26.12"
+	repoGoDirective = "1.26.0"
+	gosimVersion    = "v0.9.2"
 )
 
 //go:embed repo_gosum.txt
 var repoGoSum string
 
 type repoWorkspace struct {
-	Root           string
-	OriginalDir    string
-	ModulePath     string
-	Pattern        string
-	WorkDir        string
-	Output         string
-	SourceDigest   string
-	HarnessDigest  string
-	HarnessDigests map[string]string
-	Features       []string
-	Targets        []RepoTarget
-	Packages       map[string]RepoPackage
+	Root string
+	Env  []string
 }
 
 var repoSkipDirectories = map[string]bool{
 	".git": true, ".hg": true, ".svn": true, ".gosim": true,
 }
 
-func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets []RepoTarget, output string) (*repoWorkspace, error) {
-	if inventory.ModuleDir == "" || inventory.ModulePath == "" {
-		return nil, errors.New("repository discovery did not identify a Go module")
-	}
+func prepareRepoWorkspace(ctx context.Context, moduleDir, output string) (*repoWorkspace, error) {
 	root, err := os.MkdirTemp("", "everett-repo-")
 	if err != nil {
 		return nil, err
@@ -63,109 +47,18 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 			_ = os.RemoveAll(root)
 		}
 	}()
-	workspace := &repoWorkspace{
-		Root: root, OriginalDir: inventory.ModuleDir, ModulePath: inventory.ModulePath,
-		Pattern: inventory.Pattern,
-		WorkDir: inventory.WorkDir,
-		Targets: targets, Packages: make(map[string]RepoPackage),
-		HarnessDigests: make(map[string]string),
+	workspace := &repoWorkspace{Root: root}
+	if err := repoCopyTree(moduleDir, root, output); err != nil {
+		return nil, err
 	}
-	for _, pkg := range inventory.Packages {
-		workspace.Packages[pkg.ImportPath] = pkg
+	if err := repoRewriteModule(moduleDir, root); err != nil {
+		return nil, err
 	}
-	outputAbs, _ := filepath.Abs(output)
-	workspace.Output = outputAbs
-	digest, err := repoSourceDigest(inventory.ModuleDir, outputAbs)
+	features, err := repoFeatures(filepath.Join(moduleDir, "gosim.json"))
 	if err != nil {
 		return nil, err
 	}
-	workspace.SourceDigest = digest
-	if err := repoCopyTree(inventory.ModuleDir, root, outputAbs); err != nil {
-		return nil, err
-	}
-	if err := repoRewriteModule(ctx, root); err != nil {
-		return nil, err
-	}
-	packagesWithTargets := make(map[string][]RepoTarget)
-	appPackages := make(map[string]bool)
-	routePackages := make(map[string]bool)
-	for _, target := range targets {
-		packagesWithTargets[target.Package] = append(packagesWithTargets[target.Package], target)
-		if target.Origin == RepoApplication {
-			appPackages[target.Package] = true
-			for _, route := range target.Routes {
-				packagePath := route.Package
-				if packagePath == "" {
-					packagePath = target.Package
-				}
-				if packagePath != target.Package {
-					routePackages[packagePath] = true
-				}
-			}
-		}
-	}
-	packageSet := make(map[string]bool, len(packagesWithTargets)+len(routePackages))
-	for packagePath := range packagesWithTargets {
-		packageSet[packagePath] = true
-	}
-	for packagePath := range routePackages {
-		packageSet[packagePath] = true
-	}
-	packagePaths := sortedKeys(packageSet)
-	hasApp := len(appPackages) > 0
-	runtimeImport := ""
-	if hasApp || len(routePackages) > 0 {
-		runtimeImport = inventory.ModulePath + "/internal/everettrepo"
-		if err := writeRepoFile(filepath.Join(root, "internal", "everettrepo", "everett_repo.go"), []byte(repoRuntime())); err != nil {
-			return nil, err
-		}
-	}
-	for _, packagePath := range packagePaths {
-		pkg, exists := workspace.Packages[packagePath]
-		if !exists {
-			return nil, fmt.Errorf("target package %s was not in the discovered inventory", packagePath)
-		}
-		packageDir := filepath.Join(root, mustRel(inventory.ModuleDir, pkg.Dir))
-		if !repoWithin(root, packageDir) {
-			return nil, fmt.Errorf("package %s escapes the module root", packagePath)
-		}
-		var components []RepoTarget
-		for _, target := range packagesWithTargets[packagePath] {
-			if target.Origin == RepoComponent {
-				components = append(components, target)
-			}
-		}
-		if appPackages[packagePath] {
-			if err := instrumentRepoPackage(packageDir, pkg, false); err != nil {
-				return nil, fmt.Errorf("instrument package %s: %w", packagePath, err)
-			}
-			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_instrument.go"), []byte(repoAppInstrumentation(pkg.Name, runtimeImport))); err != nil {
-				return nil, err
-			}
-			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_harness_test.go"), []byte(repoAppHarness(pkg.Name, packagePath, components))); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if routePackages[packagePath] {
-			if err := instrumentRepoPackage(packageDir, pkg, true); err != nil {
-				return nil, fmt.Errorf("instrument package %s: %w", packagePath, err)
-			}
-			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_instrument.go"), []byte(repoRouteInstrumentation(pkg.Name, runtimeImport))); err != nil {
-				return nil, err
-			}
-		}
-		if len(components) > 0 {
-			if err := writeRepoFile(filepath.Join(packageDir, "everett_repo_harness_test.go"), []byte(repoComponentHarness(pkg.Name, packagePath, components))); err != nil {
-				return nil, err
-			}
-		}
-	}
-	features, err := repoFeatures(filepath.Join(inventory.ModuleDir, "gosim.json"), hasApp)
-	if err != nil {
-		return nil, err
-	}
-	workspace.Features = features
+
 	config, _ := json.Marshal(struct {
 		Schema       int      `json:"schema"`
 		Features     []string `json:"features"`
@@ -185,22 +78,24 @@ func prepareRepoWorkspace(ctx context.Context, inventory RepoInventory, targets 
 		// Keep target dependency diagnostics for the per-package build instead of
 		// rejecting the whole module when one package cannot resolve its imports.
 	}
-	if err := repoRewriteModule(ctx, root); err != nil {
+	if err := repoRewriteModule(moduleDir, root); err != nil {
 		return nil, err
 	}
 	if err := repoAppendGoSum(filepath.Join(root, "go.sum")); err != nil {
 		return nil, err
 	}
-	for packagePath, packageTargets := range packagesWithTargets {
-		digest, err := repoHarnessDigest(packageTargets, workspace.Packages[packagePath], root)
-		if err != nil {
-			return nil, err
-		}
-		workspace.HarnessDigests[packagePath] = digest
+	// Prefer the GoSim-compatible patch release when the module allows it.
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return nil, err
 	}
-	harnessPackages := sortedKeys(workspace.HarnessDigests)
-	if len(harnessPackages) > 0 {
-		workspace.HarnessDigest = workspace.HarnessDigests[harnessPackages[0]]
+	mod, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return nil, err
+	}
+	workspace.Env = repoEnvironment()
+	if version.Compare("go"+mod.Go.Version, "go1.26.9") <= 0 {
+		workspace.Env = repoSetEnv(workspace.Env, "GOTOOLCHAIN", "go1.26.9")
 	}
 	cleanup = false
 	return workspace, nil
@@ -305,17 +200,7 @@ func repoCopyFile(source, destination string, mode fs.FileMode) error {
 	return output.Close()
 }
 
-func writeRepoFile(path string, data []byte) error {
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("generated file %s already exists in the module copy", path)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
-}
-
-func repoRewriteModule(ctx context.Context, root string) error {
+func repoRewriteModule(original, root string) error {
 	path := filepath.Join(root, "go.mod")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -329,13 +214,16 @@ func repoRewriteModule(ctx context.Context, root string) error {
 		return errors.New("module go.mod has no module path")
 	}
 	for _, replace := range file.Replace {
-		if replace.New.Version == "" {
-			return fmt.Errorf("unsupported local replacement %s => %s in go.mod", replace.Old.Path, replace.New.Path)
+		if replace.New.Version == "" && !filepath.IsAbs(replace.New.Path) {
+			if err := file.AddReplace(replace.Old.Path, replace.Old.Version, filepath.Clean(filepath.Join(original, replace.New.Path)), ""); err != nil {
+				return err
+			}
 		}
 	}
-	file.DropGoStmt()
-	if err := file.AddGoStmt(repoGoDirective); err != nil {
-		return err
+	if file.Go == nil || version.Compare("go"+file.Go.Version, "go"+repoGoDirective) < 0 {
+		if err := file.AddGoStmt(repoGoDirective); err != nil {
+			return err
+		}
 	}
 	file.DropToolchainStmt()
 	if err := file.DropRequire(gosimModulePath); err != nil {
@@ -404,11 +292,8 @@ func repoAppendGoSum(path string) error {
 	return os.WriteFile(path, []byte(strings.Join(merged, "\n")+"\n"), 0o644)
 }
 
-func repoFeatures(path string, application bool) ([]string, error) {
+func repoFeatures(path string) ([]string, error) {
 	features := map[string]bool{"rt": true}
-	if application {
-		features["net"] = true
-	}
 	data, err := os.ReadFile(path)
 	if err == nil {
 		var wire struct {
@@ -465,106 +350,4 @@ func repoSetEnv(env []string, key, value string) []string {
 		}
 	}
 	return append(out, prefix+value)
-}
-
-func (w *repoWorkspace) harnessDigestFor(packagePath string) string {
-	if digest, ok := w.HarnessDigests[packagePath]; ok {
-		return digest
-	}
-	return w.HarnessDigest
-}
-
-func repoHarnessDigest(targets []RepoTarget, record RepoPackage, root string) (string, error) {
-	hash := sha256.New()
-	_, _ = io.WriteString(hash, repoGeneratorVersion+"\n")
-	_, _ = io.WriteString(hash, record.ImportPath+"\n")
-	relative, err := filepath.Rel(record.ModuleDir, record.Dir)
-	if err != nil {
-		relative = filepath.Base(record.Dir)
-	}
-	copiedDir := filepath.Join(root, relative)
-	for _, name := range []string{"everett_repo_instrument.go", "everett_repo_harness_test.go"} {
-		data, err := os.ReadFile(filepath.Join(copiedDir, name))
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return "", err
-		}
-		_, _ = io.WriteString(hash, name+"\n")
-		_, _ = hash.Write(data)
-		_, _ = io.WriteString(hash, "\n")
-	}
-	sorted := append([]RepoTarget(nil), targets...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	data, err := json.Marshal(sorted)
-	if err != nil {
-		return "", err
-	}
-	_, _ = hash.Write(data)
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func repoSourceDigest(moduleDir string, excludes ...string) (string, error) {
-	moduleDir, err := filepath.Abs(moduleDir)
-	if err != nil {
-		return "", err
-	}
-	excluded := make(map[string]bool)
-	for _, exclude := range excludes {
-		if exclude != "" {
-			excluded[exclude] = true
-		}
-	}
-	hash := sha256.New()
-	type pair struct{ path, value string }
-	var entries []pair
-	err = filepath.WalkDir(moduleDir, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if path == moduleDir {
-			return nil
-		}
-		rel, err := filepath.Rel(moduleDir, path)
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if repoSkipDirectories[entry.Name()] || excluded[path] {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			entries = append(entries, pair{rel, "link:" + target})
-			return nil
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		entries = append(entries, pair{rel, hex.EncodeToString(sum[:])})
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].path < entries[j].path })
-	for _, entry := range entries {
-		_, _ = io.WriteString(hash, entry.path+"\x00"+entry.value+"\n")
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }

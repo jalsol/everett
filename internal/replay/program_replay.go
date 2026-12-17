@@ -28,15 +28,25 @@ func ReplayProgram(ctx context.Context, request Request) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	if artifact.Repo != nil {
-		return ReplayRepository(ctx, request.Mode, artifact), nil
-	}
-	if artifact.Program == nil {
-		return Summary{}, fmt.Errorf("artifact does not contain a program run")
-	}
-	worker, err := prepareProgramWorker(ctx, artifact.Program.Test)
+	target := artifact.Program.Test
+	suite, err := discoverTests(ctx, target.Package, target.Name)
 	if err != nil {
 		return Summary{}, err
+	}
+	if len(suite.tests) != 1 {
+		return Summary{}, fmt.Errorf("cannot locate %s in %s", target.Name, target.Package)
+	}
+	workspace, err := prepareRepoWorkspace(ctx, suite.module, ".gosim/findings")
+	if err != nil {
+		return Summary{}, err
+	}
+	defer workspace.close()
+	worker, err := suite.worker(ctx, workspace, target)
+	if err != nil {
+		return Summary{}, err
+	}
+	if request.Mode == "exact" && (worker.Digest != artifact.Identity.BuildDigest || (artifact.Identity.SourceDigest != "" && worker.SourceDigest != artifact.Identity.SourceDigest)) {
+		return NewSummary("replay", 2, "build digest changed"), nil
 	}
 	return executeProgramReplay(ctx, request.Mode, artifact, worker.Identity.Features, worker.run), nil
 }
@@ -61,6 +71,9 @@ func executeProgramReplay(ctx context.Context, mode string, reference Artifact, 
 		summary := NewSummary("replay", 2, err.Error())
 		summary.Mode = mode
 		return summary
+	}
+	if result.Program.Skipped {
+		return NewSummary("replay", 2, "test skipped")
 	}
 	current := programArtifact(result)
 	verdicts := result.Program.Verdicts

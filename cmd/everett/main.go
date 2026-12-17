@@ -57,7 +57,7 @@ func dispatch(args []string) (replay.Summary, string) {
 	switch command {
 	case "fuzz":
 		var program replay.ProgramRequest
-		test := flags.String("test", "", "top-level Go test that calls scenario.RunWorkload")
+		test := flags.String("test", "", "top-level Go test")
 		pkg := flags.String("package", "", "Go package containing --test (default current package)")
 		seedSpec := flags.String("seeds", "1", "simulation seeds or ranges, for example 1-5,9")
 		flags.Func("format", "output format: json, text, or trace", func(value string) error {
@@ -87,9 +87,6 @@ func dispatch(args []string) (replay.Summary, string) {
 		if len(positionals) == 1 {
 			pattern = positionals[0]
 		}
-		if *test != "" && pattern != "" {
-			return invalid(errors.New("fuzz accepts either --test TestName or one package pattern, not both; use --test TestName for a named workload or a pattern such as ./... for repository fuzzing"))
-		}
 		if pattern == "" && *test == "" {
 			return invalid(errors.New("fuzz requires --test TestName or a package pattern, plus positive --runs and --wall limits"))
 		}
@@ -97,8 +94,8 @@ func dispatch(args []string) (replay.Summary, string) {
 			return invalid(errors.New("fuzz accepts a package pattern without --package; use --package with --test for a named workload"))
 		}
 		explicit := make(map[string]bool)
+		flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
 		if pattern != "" {
-			flags.Visit(func(flag *flag.Flag) { explicit[flag.Name] = true })
 			if !explicit["runs"] {
 				program.Runs = repositoryDefaultRuns
 			}
@@ -136,24 +133,20 @@ func dispatch(args []string) (replay.Summary, string) {
 			}
 			profile = &decoded
 		}
-		if pattern != "" {
-			if profile != nil {
-				return invalid(errors.New("--fault-profile is not supported for repository fuzzing"))
+		if pattern == "" {
+			pattern = *pkg
+			if pattern == "" {
+				pattern = "."
 			}
-			if !explicit["seeds"] {
-				seeds = nil // Repository campaigns advance each target's seed independently.
-			}
-			request.Repository = &replay.RepositoryRequest{
-				Pattern: pattern, Runs: program.Runs, WallTime: program.WallTime,
-				Seeds: seeds, CampaignSeed: program.CampaignSeed, Output: output, Policy: selectedPolicy,
-				Progress: os.Stderr,
-			}
-		} else {
-			program.Project = replay.ProjectTest{Package: *pkg, Name: *test}
-			program.FaultProfile = profile
-			request.Program = &program
 		}
+		if !explicit["seeds"] {
+			program.Seeds = nil
+		}
+		program.Project.Name = *test
+		program.FaultProfile = profile
+		request.Repository = &replay.RepositoryRequest{Pattern: pattern, ProgramRequest: program}
 	case "discover":
+		test := flags.String("test", "", "exact Go test name")
 		flags.Func("format", "output format: json or text", func(value string) error {
 			switch value {
 			case "json", "text", "trace":
@@ -170,7 +163,7 @@ func dispatch(args []string) (replay.Summary, string) {
 		if len(positionals) != 1 {
 			return invalid(errors.New("usage: everett discover [--format json|text|trace] PACKAGE_PATTERN"))
 		}
-		request.Repository = &replay.RepositoryRequest{Pattern: positionals[0], DiscoverOnly: true}
+		request.Repository = &replay.RepositoryRequest{Pattern: positionals[0], DiscoverOnly: true, ProgramRequest: replay.ProgramRequest{Project: replay.ProjectTest{Name: *test}}}
 	case "inspect":
 		if len(args) != 2 {
 			return invalid(errors.New("usage: everett inspect ARTIFACT"))
@@ -203,12 +196,7 @@ func invoke(request replay.Request) (replay.Summary, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	switch request.Command {
-	case "fuzz":
-		if request.Repository != nil {
-			return replay.RunRepository(ctx, *request.Repository)
-		}
-		return replay.RunProgram(ctx, request)
-	case "discover":
+	case "fuzz", "discover":
 		if request.Repository == nil {
 			return replay.Summary{}, errors.New("discover requires a package pattern")
 		}

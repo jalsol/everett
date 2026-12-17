@@ -122,74 +122,6 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-func TestPrepareExternalProgramWorker(t *testing.T) {
-	if testing.Short() {
-		t.Skip("builds a GoSim worker")
-	}
-	root := t.TempDir()
-	writeProgramModule(t, root)
-	t.Chdir(root)
-	t.Setenv("GOWORK", "off")
-	worker, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if worker.Target.Package != "example.com/program/product" || worker.Digest == "" ||
-		!slicesEqual(worker.Identity.Features, []string{"rt"}) || worker.Binary == "" {
-		t.Fatalf("worker: %+v", worker)
-	}
-	if _, err := os.Stat(worker.Binary); err != nil {
-		t.Fatalf("worker binary: %v", err)
-	}
-}
-
-func slicesEqual(left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for i := range left {
-		if left[i] != right[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func TestProgramWorkerSetupErrors(t *testing.T) {
-	root := t.TempDir()
-	writeProgramModule(t, root)
-	t.Chdir(root)
-	t.Setenv("GOWORK", "off")
-
-	if _, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestMissing"}); err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("missing test error: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "gosim.json"), []byte(`{"schema":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"}); err == nil || !strings.Contains(err.Error(), "schema") {
-		t.Fatalf("invalid config error: %v", err)
-	}
-	if err := os.Remove(filepath.Join(root, "gosim.json")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"}); err == nil || !strings.Contains(err.Error(), "gosim.json") {
-		t.Fatalf("missing config error: %v", err)
-	}
-	path := filepath.Join(root, "go.mod")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	withoutTool := strings.Replace(string(data), "\ntool github.com/neria-cloud/gosim/cmd/gosim\n", "\n", 1)
-	if err := os.WriteFile(path, []byte(withoutTool), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"}); err == nil || !strings.Contains(err.Error(), "tool github.com/neria-cloud/gosim/cmd/gosim") {
-		t.Fatalf("missing tool error: %v", err)
-	}
-}
-
 func TestRunProgramWorker(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs GoSim workers")
@@ -198,18 +130,22 @@ func TestRunProgramWorker(t *testing.T) {
 	writeProgramModule(t, root)
 	t.Chdir(root)
 	t.Setenv("GOWORK", "off")
-	worker, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestProduct"})
+	suite, err := discoverTests(t.Context(), "./product", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := prepareRepoWorkspace(t.Context(), root, ".gosim/findings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.close()
+	worker, err := suite.worker(t.Context(), workspace, ProjectTest{Package: "example.com/program/product", Name: "TestProduct"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(testName string, seed int64) (ProgramResult, error) {
-		targetWorker := worker
-		if testName != worker.Target.Name {
-			targetWorker, err = prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: testName})
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
+		targetWorker := *worker
+		targetWorker.Target.Name = testName
 		request := testprotocol.WorkloadRequest{
 			Version: testprotocol.WorkloadVersion, Test: testName, Seed: seed,
 			InputSeed: 7, Mode: testprotocol.ModeSearch,
@@ -261,8 +197,8 @@ func TestRunProgramWorker(t *testing.T) {
 	if _, err := run("TestTimeout", 1); err == nil || !strings.Contains(err.Error(), "incomplete") {
 		t.Fatalf("timeout should be incomplete: %v", err)
 	}
-	if _, err := run("TestNoFrame", 1); err == nil || !strings.Contains(err.Error(), "missing workload response frame") {
-		t.Fatalf("missing frame should be incomplete: %v", err)
+	if ordinary, err := run("TestNoFrame", 1); err != nil || len(ordinary.Program.Decisions) != 0 {
+		t.Fatalf("ordinary test: %v", err)
 	}
 	hookProfile := testprotocol.FaultProfile{
 		Version: testprotocol.FaultProfileVersion,
@@ -280,10 +216,8 @@ func TestRunProgramWorker(t *testing.T) {
 	if len(injected.Program.Faults) == 0 || len(injected.Program.Pauses) == 0 {
 		t.Fatalf("hook and pause evidence: faults=%+v pauses=%+v", injected.Program.Faults, injected.Program.Pauses)
 	}
-	hookWorker, err := prepareProgramWorker(t.Context(), ProjectTest{Package: "./product", Name: "TestHookFailure"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	hookWorker := *worker
+	hookWorker.Target.Name = "TestHookFailure"
 	request.Test = "TestHookFailure"
 	if _, err := hookWorker.run(t.Context(), request); err == nil || !strings.Contains(err.Error(), "fault hook") {
 		t.Fatalf("hook failure should be incomplete: %v", err)

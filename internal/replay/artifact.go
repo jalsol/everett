@@ -18,6 +18,7 @@ type ProjectTest struct {
 
 type Identity struct {
 	TestID         string   `json:"test_id"`
+	SourceDigest   string   `json:"source_digest,omitempty"`
 	BuildDigest    string   `json:"build_digest"`
 	ReplayRevision string   `json:"replay_revision"`
 	Toolchain      string   `json:"toolchain"`
@@ -36,9 +37,9 @@ type Verdict struct {
 }
 
 type Artifact struct {
-	Identity Identity      `json:"identity"`
-	Program  *ProgramRun   `json:"program,omitempty"`
-	Repo     *RepoArtifact `json:"repo,omitempty"`
+	Identity Identity        `json:"identity"`
+	Program  *ProgramRun     `json:"program,omitempty"`
+	Repo     json.RawMessage `json:"repo,omitempty"`
 }
 
 func decodeJSON(data []byte, dst any) error {
@@ -55,13 +56,7 @@ func decodeJSON(data []byte, dst any) error {
 
 func (a Artifact) validate() error {
 	if a.Repo != nil {
-		if a.Program != nil {
-			return fmt.Errorf("artifact contains both a program run and a repository case")
-		}
-		if err := a.Repo.validate(a.Identity); err != nil {
-			return err
-		}
-		return nil
+		return fmt.Errorf("legacy repository artifact: use the original Everett version to replay this finding")
 	}
 	if a.Program == nil {
 		return fmt.Errorf("artifact does not contain a program run")

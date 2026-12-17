@@ -3,653 +3,212 @@
 package replay
 
 import (
-	"cmp"
 	"context"
-	"errors"
-	"fmt"
-	"io"
-	"math/rand/v2"
-	"slices"
-	"strings"
+	"path/filepath"
 	"time"
 )
 
-const repoPreparationWallLimit = 5 * time.Minute
-
 type RepositoryRequest struct {
+	ProgramRequest
 	Pattern      string
-	Runs         int
-	WallTime     time.Duration
-	Seeds        []int64
-	CampaignSeed uint64
-	Output       string
-	Policy       Policy
 	DiscoverOnly bool
-	Progress     io.Writer
 }
 
-type repoCaseParent struct {
-	data  RepoCaseData
-	score int
+type RepoCampaignReport struct {
+	Pattern      string       `json:"pattern"`
+	DiscoverOnly bool         `json:"discover_only"`
+	Budget       int          `json:"budget"`
+	Runs         int          `json:"runs"`
+	Targets      []TestReport `json:"targets"`
 }
 
-type repoTargetState struct {
-	target       RepoTarget
-	reportIndex  int
-	attempts     int
-	seeds        []int64
-	status       string
-	reason       string
-	routes       map[string]*RepoRouteReport
-	corpus       []repoCaseParent
-	seen         map[string]bool
-	confirmed    bool
-	workerFailed bool
+type TestReport struct {
+	ProgramCampaignReport
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 }
 
-type repoCampaign struct {
-	ctx            context.Context
-	request        RepositoryRequest
-	report         *RepoCampaignReport
-	workspace      *repoWorkspace
-	inventory      RepoInventory
-	states         []*repoTargetState
-	workers        map[string]*repoWorker
-	workerErrors   map[string]string
-	findings       []FindingReport
-	findingDir     string
-	runs           int
-	runsLeft       int
-	started        time.Time
-	deadline       time.Time
-	buildRemaining time.Duration
-	stop           string
-	err            error
+func (s testSuite) worker(ctx context.Context, w *repoWorkspace, t ProjectTest) (*programWorker, error) {
+	worker := &programWorker{Target: t}
+	worker.PackageDir = filepath.Join(w.Root, s.dirs[t.Package])
+	return worker, worker.resolve(ctx, t.Package, w.Root, w.Env)
 }
 
-func RunRepository(ctx context.Context, request RepositoryRequest) (Summary, error) {
-	started := time.Now()
-	if strings.TrimSpace(request.Pattern) == "" {
-		return Summary{}, errors.New("repository exploration requires a Go package pattern")
+type searchTurn struct {
+	worker *programWorker
+	step   func(context.Context)
+	finish func()
+}
+
+func RunRepository(ctx context.Context, r RepositoryRequest) (Summary, error) {
+	parent := ctx
+	command := "discover"
+	if !r.DiscoverOnly {
+		command = "fuzz"
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
 	}
-	if request.DiscoverOnly {
-		inventory, err := DiscoverRepository(ctx, request.Pattern)
-		if err != nil {
-			return Summary{}, err
-		}
-		report := repoDiscoveryReport(inventory, request)
-		summary := NewSummary("discover", 0, "")
-		summary.Repository = &report
-		return summary, nil
-	}
-	if request.Runs < 1 || request.WallTime <= 0 {
-		return Summary{}, errors.New("repository fuzzing requires positive run and wall budgets")
-	}
-	if request.Policy == "" {
-		request.Policy = Guided
-	}
-	if request.Output == "" {
-		request.Output = ".gosim/findings"
-	}
-	prepareCtx, cancelPrepare := context.WithTimeout(ctx, repoPreparationWallLimit)
-	defer cancelPrepare()
-	discoveryStart := time.Now()
-	inventory, err := DiscoverRepository(prepareCtx, request.Pattern)
+	suite, err := discoverTests(ctx, r.Pattern, r.Project.Name)
 	if err != nil {
 		return Summary{}, err
 	}
-	report := repoDiscoveryReport(inventory, request)
-	report.DiscoverOnly = false
-	report.DiscoveryNS = time.Since(discoveryStart).Nanoseconds()
-	repoProgress(request, "discovered %d packages and %d targets in %s",
-		len(inventory.Packages), len(inventory.Targets), time.Since(discoveryStart).Round(time.Millisecond))
-	if len(inventory.Targets) == 0 {
-		report.Stop = "no-targets"
-		report.ElapsedNS = time.Since(started).Nanoseconds()
-		summary := NewSummary("fuzz", 2, "no repository targets were discovered")
-		summary.Repository = &report
+	report := &RepoCampaignReport{Pattern: r.Pattern, DiscoverOnly: r.DiscoverOnly, Budget: r.Runs}
+	summary := NewSummary(command, 0, "")
+	summary.Repository = report
+	for _, t := range suite.tests {
+		report.Targets = append(report.Targets, TestReport{ProgramCampaignReport: ProgramCampaignReport{Project: t}, Status: "discovered"})
+	}
+	if r.DiscoverOnly {
 		return summary, nil
 	}
-	repoProgress(request, "preparing module copy")
-	preparationStart := time.Now()
-	workspace, err := prepareRepoWorkspace(prepareCtx, inventory, inventory.Targets, request.Output)
+	if len(suite.tests) == 0 {
+		return NewSummary(command, 2, "No matching tests. Add a Go test or scenario workload, or check the selector."), nil
+	}
+	w, err := prepareRepoWorkspace(ctx, suite.module, r.Output)
 	if err != nil {
-		report.PreparationNS = time.Since(preparationStart).Nanoseconds()
-		report.Stop = "preparation-failed"
-		reason := "prepare repository copy: " + err.Error()
-		if prepareCtx.Err() != nil && ctx.Err() == nil {
-			report.Stop = "preparation-time-limit"
-			reason = fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
-		}
-		markTargetsUnattempted(&report, reason)
-		report.ElapsedNS = time.Since(started).Nanoseconds()
-		summary := NewSummary("fuzz", 2, reason)
-		summary.Repository = &report
-		return summary, nil
+		return Summary{}, err
 	}
-	defer workspace.close()
-	if prepareCtx.Err() != nil {
-		report.PreparationNS = time.Since(preparationStart).Nanoseconds()
-		report.Stop = "preparation-time-limit"
-		reason := fmt.Sprintf("preparation time limit reached after %s", repoPreparationWallLimit)
-		markTargetsUnattempted(&report, reason)
-		report.ElapsedNS = time.Since(started).Nanoseconds()
-		summary := NewSummary("fuzz", 2, reason)
-		summary.Repository = &report
-		return summary, nil
-	}
-	campaign := &repoCampaign{
-		request: request, report: &report, workspace: workspace, inventory: inventory,
-		workers: make(map[string]*repoWorker), workerErrors: make(map[string]string),
-		runsLeft: request.Runs, started: started,
-	}
-	report.PreparationNS = time.Since(preparationStart).Nanoseconds()
-	cancelPrepare()
-	campaign.buildRemaining = repoPreparationWallLimit - time.Since(started)
-	campaign.ctx = ctx
-	campaign.deadline = time.Now().Add(request.WallTime)
-	repoProgress(request, "exploring %d targets with %d runs and %s wall time",
-		len(inventory.Targets), request.Runs, request.WallTime)
-	campaign.setupStates()
-	campaign.start()
-	campaign.finish()
-	summary := campaign.summary()
-	return summary, campaign.err
-}
+	defer w.close()
+	turns := prepareTurns(ctx, suite, w, r, report)
+	ctx, cancel := context.WithTimeout(parent, r.WallTime)
+	defer cancel()
 
-func repoProgress(request RepositoryRequest, format string, args ...any) {
-	if request.Progress == nil {
-		return
-	}
-	_, _ = fmt.Fprintf(request.Progress, "everett: "+format+"\n", args...)
-}
-
-func repoDiscoveryReport(inventory RepoInventory, request RepositoryRequest) RepoCampaignReport {
-	report := RepoCampaignReport{
-		Pattern: inventory.Pattern, ModulePath: inventory.ModulePath, Generator: repoGeneratorVersion,
-		CampaignSeed: request.CampaignSeed, Seeds: append([]int64(nil), request.Seeds...),
-		Budget: request.Runs, DiscoverOnly: request.DiscoverOnly,
-		Gaps: append([]RepoGap(nil), inventory.Gaps...),
-	}
-	for _, target := range inventory.Targets {
-		targetReport := RepoTargetReport{
-			ID: target.ID, Origin: target.Origin, Package: target.Package, Name: target.Name,
-			Status: "discovered",
-		}
-		for _, route := range target.Routes {
-			routeReport := newRouteReport(target, route)
-			targetReport.Routes = append(targetReport.Routes, routeReport)
-			report.Routes = append(report.Routes, routeReport)
-		}
-		report.Targets = append(report.Targets, targetReport)
-	}
-	return report
-}
-
-func markTargetsUnattempted(report *RepoCampaignReport, reason string) {
-	for index := range report.Targets {
-		if report.Targets[index].Status == "discovered" || report.Targets[index].Status == "pending" || report.Targets[index].Status == "" {
-			report.Targets[index].Status = "unattempted"
-			report.Targets[index].Reason = reason
-		}
-	}
-}
-
-func (c *repoCampaign) setupStates() {
-	for index := range c.report.Targets {
-		c.report.Targets[index].Status = "pending"
-	}
-	for index, target := range c.inventory.Targets {
-		state := &repoTargetState{
-			target: target, reportIndex: index, status: "pending",
-			routes: routeReports(target), seen: make(map[string]bool),
-		}
-		c.states = append(c.states, state)
-	}
-}
-
-func (c *repoCampaign) start() {
-	groups := make([][]*repoTargetState, 3)
-	for _, state := range c.states {
-		switch state.target.Origin {
-		case RepoApplication:
-			groups[0] = append(groups[0], state)
-		case RepoTest:
-			groups[1] = append(groups[1], state)
-		case RepoComponent:
-			groups[2] = append(groups[2], state)
-		}
-	}
-	cursors := make([]int, len(groups))
-	for {
-		if c.runsLeft <= 0 {
-			c.stop = "run-limit"
-			return
-		}
-		if c.runTimeoutExpired() {
-			c.stop = "wall-time-limit"
-			return
-		}
-		progressed := false
-		for groupIndex, group := range groups {
-			if len(group) == 0 {
+	// Run confirmations as soon as a violation appears so another test cannot
+	// exhaust the wall budget before the evidence is checked.
+	for report.Runs < r.Runs && ctx.Err() == nil {
+		before := report.Runs
+		for i, turn := range turns {
+			if report.Runs >= r.Runs || ctx.Err() != nil {
+				break
+			}
+			tr := &report.Targets[i]
+			if turn.worker == nil || (tr.Status != "running" && tr.Status != "discovered") {
 				continue
 			}
-			tried := 0
-			for tried < len(group) {
-				state := group[cursors[groupIndex]%len(group)]
-				cursors[groupIndex]++
-				tried++
-				if !c.canRun(state) {
-					continue
+			tr.Status = "running"
+			started := time.Now()
+			turn.step(ctx)
+			tr.ElapsedNS += time.Since(started).Nanoseconds()
+			report.Runs++
+			h := tr.Histories[len(tr.Histories)-1]
+			switch {
+			case h.Error != "":
+				tr.Status, tr.Reason = "incomplete", h.Error
+			case h.Program.Skipped:
+				tr.Status, tr.Reason = "skipped", "Go test skipped"
+			case len(programViolations(*h.Program)) > 0:
+				tr.Status, tr.Stop = "completed", "violation"
+				findings, err := retainProgramFindings(ctx, turn.worker.run, tr.ProgramCampaignReport, r.Output)
+				if err != nil {
+					return Summary{}, err
 				}
-				if c.runTimeoutExpired() || c.runsLeft <= 0 {
-					break
+				for j := range findings {
+					findings[j].Target = tr.Project.Package + "." + tr.Project.Name
 				}
-				c.runTargetAttempt(state)
-				progressed = true
-				break
-			}
-			if c.runTimeoutExpired() || c.runsLeft <= 0 || c.err != nil {
-				break
+				summary.Findings = append(summary.Findings, findings...)
+				if result := programCampaignSummary(&tr.ProgramCampaignReport, findings); result.ExitCode == 2 {
+					tr.Status, tr.Reason = "incomplete", result.Error
+				}
 			}
 		}
-		if !progressed {
-			c.stop = "targets-exhausted"
-			return
+		if report.Runs == before {
+			break
 		}
 	}
+	return finishSuite(report, turns, summary.Findings, ctx.Err() != nil), nil
 }
 
-func (c *repoCampaign) canRun(state *repoTargetState) bool {
-	if state.confirmed || state.workerFailed {
-		return false
-	}
-	return state.status == "pending" || state.status == "completed"
-}
-
-func (c *repoCampaign) runTargetAttempt(state *repoTargetState) {
-	worker, ok := c.workerFor(state)
-	if !ok {
-		return
-	}
-	seed := int64(state.attempts) + 1
-	if seeds := c.request.Seeds; len(seeds) > 0 {
-		seed = seeds[state.attempts%len(seeds)]
-	}
-	caseData := c.nextCase(state, seed)
-	c.runsLeft--
-	c.runs++
-	state.attempts++
-	state.seeds = append(state.seeds, seed)
-	timeout := c.runTimeout()
-	if timeout <= 0 {
-		state.status = "incomplete"
-		state.reason = "wall time limit reached before the attempt"
-		c.addGap(RepoGap{Origin: state.target.Origin, Package: state.target.Package, Target: state.target.ID, Reason: state.reason})
-		return
-	}
-	attempt := executeRepoAttempt(c.ctx, worker, state.target, caseData, timeout)
-	state.updateRoutes(attempt)
-	score := 0
-	for _, event := range attempt.Events {
-		if event.Kind != "entry" || event.Route == "" {
+// Build one worker per package. A package that cannot build consumes no
+// search turns. Leave tests beyond the budget unattempted.
+func prepareTurns(ctx context.Context, suite testSuite, w *repoWorkspace, r RepositoryRequest, report *RepoCampaignReport) []searchTurn {
+	turns := make([]searchTurn, len(suite.tests))
+	workers := map[string]*programWorker{}
+	blocked := map[string]error{}
+	ready := 0
+	for i, t := range suite.tests {
+		if ready >= r.Runs {
+			break
+		}
+		_, ok := workers[t.Package]
+		if !ok {
+			workers[t.Package], blocked[t.Package] = suite.worker(ctx, w, t)
+			if blocked[t.Package] == nil && r.FaultProfile != nil {
+				blocked[t.Package] = r.FaultProfile.ValidateFeatures(workers[t.Package].Identity.Features)
+			}
+		}
+		tr := &report.Targets[i]
+		if err := blocked[t.Package]; err != nil {
+			tr.Status, tr.Reason = "blocked", err.Error()
 			continue
 		}
-		if !state.seen[event.Route] {
-			state.seen[event.Route] = true
-			score++
-		}
+		ready++
+		worker := *workers[t.Package]
+		worker.Target = t
+		turn := &turns[i]
+		turn.worker = &worker
+		turn.step, turn.finish = newSearch(t, worker.Identity.Features, r.ProgramRequest, worker.run, &tr.ProgramCampaignReport)
 	}
-	score += len(attempt.Failures)
-	state.corpus = append(state.corpus, repoCaseParent{data: caseData, score: score})
-	switch attempt.Status {
-	case "completed":
-		state.status = "completed"
-	case "blocked", "incomplete", "skipped":
-		state.status = attempt.Status
-		state.reason = attempt.Reason
-		c.addGap(RepoGap{
-			Origin: state.target.Origin, Package: state.target.Package, Target: state.target.ID,
-			Reason: attempt.Reason,
-		})
-	default:
-		state.status = "incomplete"
-		state.reason = "unrecognized attempt status " + attempt.Status
-	}
-	if len(attempt.Failures) > 0 {
-		c.confirmFailures(state, worker, caseData, attempt)
-	}
+
+	return turns
 }
 
-func (c *repoCampaign) workerFor(state *repoTargetState) (*repoWorker, bool) {
-	packagePath := state.target.Package
-	if worker, ok := c.workers[packagePath]; ok && worker != nil {
-		return worker, true
+func finishSuite(report *RepoCampaignReport, turns []searchTurn, findings []FindingReport, timedOut bool) Summary {
+	stop := "run-limit"
+	if timedOut {
+		stop = "wall-time-limit"
 	}
-	if message, bad := c.workerErrors[packagePath]; bad {
-		state.workerFailed = true
-		state.status = "blocked"
-		state.reason = message
-		c.addGap(RepoGap{Origin: state.target.Origin, Package: packagePath, Target: state.target.ID, Reason: message})
-		return nil, false
-	}
-	if c.buildRemaining <= 0 {
-		state.status = "unattempted"
-		state.reason = "preparation time limit reached before building worker"
-		c.addGap(RepoGap{Origin: state.target.Origin, Package: packagePath, Target: state.target.ID, Reason: state.reason})
-		return nil, false
-	}
-	// Charge only actual build time to preparation, including failed builds.
-	started := time.Now()
-	buildCtx, cancel := context.WithTimeout(c.ctx, c.buildRemaining)
-	repoProgress(c.request, "building worker for %s", packagePath)
-	worker, err := prepareRepoWorker(buildCtx, c.workspace, packagePath)
-	cancel()
-	elapsed := time.Since(started)
-	c.buildRemaining -= elapsed
-	c.report.PreparationNS += elapsed.Nanoseconds()
-	c.deadline = c.deadline.Add(elapsed)
-	if err != nil {
-		message := "build failed: " + err.Error()
-		c.workerErrors[packagePath] = message
-		state.workerFailed = true
-		state.status = "blocked"
-		state.reason = message
-		c.addGap(RepoGap{Origin: state.target.Origin, Package: packagePath, Target: state.target.ID, Reason: message})
-		return nil, false
-	}
-	c.workers[packagePath] = worker
-	return worker, true
-}
-
-func (c *repoCampaign) nextCase(state *repoTargetState, seed int64) RepoCaseData {
-	attemptIndex := state.attempts
-	if len(state.corpus) > 0 && attemptIndex > 0 && attemptIndex%4 != 0 {
-		rng := rand.New(rand.NewPCG(repoTargetSeed(c.request.CampaignSeed, state.target.ID, attemptIndex), uint64(seed+1)))
-		parentIndex := 0
-		if c.request.Policy == Uniform {
-			parentIndex = rng.IntN(len(state.corpus))
-		} else {
-			for index := range state.corpus {
-				if state.corpus[index].score > state.corpus[parentIndex].score {
-					parentIndex = index
-				}
-			}
-			if attemptIndex%5 == 0 {
-				parentIndex = rng.IntN(len(state.corpus))
-			}
-		}
-		parent := state.corpus[parentIndex]
-		mutated := mutateRepoCase(parent.data, rng, state.target)
-		mutated.Seed = seed
-		return mutated
-	}
-	return generateRepoCase(state.target, c.request.CampaignSeed, attemptIndex, seed)
-}
-
-func (c *repoCampaign) runTimeout() time.Duration {
-	timeout := repoRunWallLimit
-	if !c.deadline.IsZero() {
-		remaining := time.Until(c.deadline)
-		if remaining <= 0 {
-			return 0
-		}
-		if remaining < timeout {
-			timeout = remaining
-		}
-	}
-	return timeout
-}
-
-func newRouteReport(target RepoTarget, route RepoRoute) RepoRouteReport {
-	pkg := route.Package
-	if pkg == "" {
-		pkg = target.Package
-	}
-	return RepoRouteReport{Route: route.Pattern, Method: route.Method, Path: route.Path, Package: pkg, Target: target.ID}
-}
-
-func routeReports(target RepoTarget) map[string]*RepoRouteReport {
-	reports := make(map[string]*RepoRouteReport, len(target.Routes))
-	for _, route := range target.Routes {
-		report := newRouteReport(target, route)
-		reports[route.Pattern] = &report
-	}
-	return reports
-}
-
-func (state *repoTargetState) sortedRoutes() []RepoRouteReport {
-	var reports []RepoRouteReport
-	for _, key := range sortedKeys(state.routes) {
-		reports = append(reports, *state.routes[key])
-	}
-	return reports
-}
-
-func (state *repoTargetState) updateRoutes(attempt repoAttemptResult) {
-	if len(state.routes) == 0 {
-		return
-	}
-	for _, request := range attempt.Requests {
-		if request.Skipped {
-			continue
-		}
-		for _, route := range state.target.Routes {
-			if route.Method != "" && request.Method != route.Method {
-				continue
-			}
-			if repoPathMatchesPattern(route.Path, request.Path) {
-				state.routes[route.Pattern].Attempted++
-			}
-		}
-	}
-	for _, event := range attempt.Events {
-		if event.Kind != "entry" {
-			continue
-		}
-		if route, ok := state.routes[event.Route]; ok {
-			route.Reached++
-		}
-	}
-}
-
-func (c *repoCampaign) confirmFailures(state *repoTargetState, worker *repoWorker, caseData RepoCaseData, discovery repoAttemptResult) {
-	if c.err != nil {
-		return
-	}
-	var confirmations []repoAttemptResult
-	diagnostic := ""
-	if c.runsLeft < 2 {
-		diagnostic = "confirmation budget exhausted"
-	} else {
-		for attempt := 0; attempt < 2; attempt++ {
-			if c.runsLeft <= 0 || c.runTimeoutExpired() {
-				diagnostic = "confirmation budget exhausted"
-				break
-			}
-			c.runsLeft--
-			c.runs++
-			timeout := c.runTimeout()
-			if timeout <= 0 {
-				diagnostic = "confirmation budget exhausted"
-				break
-			}
-			confirmation := executeRepoAttempt(c.ctx, worker, state.target, caseData, timeout)
-			confirmations = append(confirmations, confirmation)
-			if confirmation.Status != "completed" {
-				diagnostic = "confirmation rerun did not complete: " + confirmation.Reason
-				break
-			}
-		}
-	}
-	for _, failure := range discovery.Failures {
-		candidateDiagnostic := diagnostic
-		confirmed := candidateDiagnostic == "" && len(confirmations) == 2
-		if confirmed {
-			for _, confirmation := range confirmations {
-				if !containsRepoFailure(confirmation.Failures, failure) {
-					confirmed = false
-					candidateDiagnostic = "confirmation reruns diverged"
-					break
-				}
-			}
-		}
-		discoveryArtifact := repoArtifactFor(state.target, caseData, c.workspace, worker, discovery, &failure)
-		var replayArtifacts []Artifact
-		for index := range confirmations {
-			replayArtifacts = append(replayArtifacts, repoArtifactFor(state.target, caseData, c.workspace, worker, confirmations[index], &failure))
-		}
-		finding := RepoFinding{
-			Origin: failure.Origin, Target: failure.Target, FailureClass: failure.Class,
-			Signature: ViolationSignature{Property: failure.Class, Detail: failure.Detail},
-			Discovery: discoveryArtifact, Replays: replayArtifacts,
-			Confirmed: confirmed, Diagnostic: candidateDiagnostic,
-		}
-		if c.findingDir == "" {
-			directory, err := findingDirectory(c.request.Output)
-			if err != nil {
-				c.err = err
-				return
-			}
-			c.findingDir = directory
-		}
-		report, err := saveRepoFinding(finding, c.findingDir, len(c.findings)+1)
-		if err != nil {
-			c.err = err
-			return
-		}
-		c.findings = append(c.findings, report)
-		if confirmed {
-			state.confirmed = true
-			state.status = "completed"
-			state.reason = "confirmed finding retained"
-		} else {
-			if candidateDiagnostic == "" {
-				candidateDiagnostic = "confirmation reruns diverged"
-			}
-			state.status = "incomplete"
-			state.reason = candidateDiagnostic
-			c.addGap(RepoGap{
-				Origin: state.target.Origin, Package: state.target.Package, Target: state.target.ID,
-				Reason: candidateDiagnostic,
-			})
-		}
-	}
-}
-
-func (c *repoCampaign) addGap(gap RepoGap) {
-	c.report.Gaps = append(c.report.Gaps, gap)
-}
-
-func (c *repoCampaign) runTimeoutExpired() bool {
-	return c.ctx.Err() != nil || (!c.deadline.IsZero() && time.Now().After(c.deadline))
-}
-
-func (c *repoCampaign) finish() {
-	if c.stop == "" {
-		if c.runsLeft <= 0 {
-			c.stop = "run-limit"
-		} else if c.runTimeoutExpired() {
-			c.stop = "wall-time-limit"
-		} else {
-			c.stop = "targets-exhausted"
-		}
-	}
-	c.report.Stop = c.stop
-	for _, state := range c.states {
-		record := &c.report.Targets[state.reportIndex]
-		record.Attempts = state.attempts
-		record.Seeds = append([]int64(nil), state.seeds...)
-		record.Status = state.status
-		record.Reason = state.reason
-		if state.status == "pending" {
-			record.Status = "unattempted"
-			if c.stop == "wall-time-limit" {
-				record.Reason = "wall time limit reached before the target was attempted"
+	code, reason := 0, ""
+	completed := 0
+	for i, turn := range turns {
+		tr := &report.Targets[i]
+		switch tr.Status {
+		case "discovered":
+			tr.Status, tr.Reason = "unattempted", stop
+		case "running":
+			if timedOut {
+				tr.Status, tr.Reason, tr.Stop = "incomplete", stop, stop
 			} else {
-				record.Reason = "run budget exhausted before the target was attempted"
+				tr.Status = "completed"
 			}
-			c.addGap(RepoGap{
-				Origin: state.target.Origin, Package: state.target.Package, Target: state.target.ID,
-				Reason: record.Reason,
-			})
+		case "incomplete", "skipped":
+			if tr.Stop == "" {
+				tr.Stop = tr.Status
+			}
 		}
-		if len(state.routes) > 0 {
-			record.Routes = state.sortedRoutes()
+		if turn.finish != nil {
+			turn.finish()
+			if tr.Stop == "" {
+				tr.Stop = stop
+			}
+			if tr.Status == "completed" && tr.Stop != "violation" {
+				if code, reason := programVerdictResult(tr.Verdicts); code != 0 {
+					tr.Status, tr.Reason = "incomplete", reason
+				}
+			}
+		}
+		if tr.Status == "completed" {
+			completed++
+		} else if tr.Status != "skipped" && code == 0 {
+			code, reason = 2, tr.Reason
 		}
 	}
-	c.report.Routes = nil
-	for _, record := range c.report.Targets {
-		c.report.Routes = append(c.report.Routes, record.Routes...)
+	if completed == 0 && code == 0 {
+		code, reason = 2, "all tests skipped"
 	}
-	c.report.Runs = c.runs
-	c.report.Budget = c.request.Runs
-	c.report.ElapsedNS = time.Since(c.started).Nanoseconds()
-	c.report.CampaignNS = c.report.ElapsedNS - c.report.DiscoveryNS - c.report.PreparationNS
-}
-
-func (c *repoCampaign) summary() Summary {
-	code := 0
-	reason := ""
-	confirmed := false
-	for _, finding := range c.findings {
+	for _, finding := range findings {
 		if finding.Confirmed {
-			confirmed = true
+			code, reason = 1, ""
+			break
 		}
 	}
-	incomplete := false
-	for _, target := range c.report.Targets {
-		switch target.Status {
-		case "blocked", "incomplete", "unattempted":
-			incomplete = true
-		}
+	result := NewSummary("fuzz", code, reason)
+	result.Repository = report
+	result.Findings = findings
+	if len(turns) == 1 {
+		result.Program = &report.Targets[0].ProgramCampaignReport
+		result.Verdicts = result.Program.Verdicts
+		result.Required = catalogFromVerdicts(result.Verdicts)
 	}
-	switch {
-	case confirmed:
-		code, reason = 1, ""
-	case c.runs == 0:
-		code, reason = 2, "no repository target was attempted"
-	case incomplete:
-		code, reason = 2, "repository campaign incomplete"
-	}
-	summary := NewSummary("fuzz", code, reason)
-	summary.Repository = c.report
-	summary.Findings = c.findings
-	return summary
-}
-
-func repoPathMatchesPattern(pattern, path string) bool {
-	pattern = strings.TrimPrefix(pattern, "/")
-	path = strings.TrimPrefix(path, "/")
-	patternSegments := strings.Split(pattern, "/")
-	pathSegments := strings.Split(path, "/")
-	for index, segment := range patternSegments {
-		if segment == "{$}" {
-			return index == len(pathSegments)-1
-		}
-		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
-			if strings.HasSuffix(segment, "...}") {
-				return index < len(pathSegments)
-			}
-			if index >= len(pathSegments) || pathSegments[index] == "" {
-				return false
-			}
-			continue
-		}
-		if index >= len(pathSegments) || segment != pathSegments[index] {
-			return false
-		}
-	}
-	return len(patternSegments) == len(pathSegments)
-}
-
-// Keep empty sets as JSON arrays in coverage reports.
-func sortedKeys[K cmp.Ordered, V any](values map[K]V) []K {
-	keys := make([]K, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	return keys
+	return result
 }

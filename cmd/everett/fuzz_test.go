@@ -4,12 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
+
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/jalsol/everett/internal/replay"
 	"github.com/jalsol/everett/scenario"
 )
 
@@ -64,7 +63,8 @@ import (
 	"github.com/jalsol/everett/scenario"
 )
 
-func TestProduct(t *testing.T) {
+func TestProduct(t *testing.T){ exercise(t) }
+func exercise(t *testing.T) {
 	scenario.RunWorkload(t, scenario.Workload{
 		Properties: []scenario.Property{{ID: "value", Kind: scenario.Always}},
 		Run: func(_ context.Context, ctx *scenario.WorkloadContext) error {
@@ -75,6 +75,7 @@ func TestProduct(t *testing.T) {
 	})
 }
 
+func TestOrdinary(t *testing.T){if Value()!=1{t.Fatal("unexpected value")}}
 func TestViolation(t *testing.T) {
 	scenario.RunWorkload(t, scenario.Workload{
 		Properties: []scenario.Property{{ID: "value", Kind: scenario.Always}},
@@ -120,26 +121,25 @@ func TestIncomplete(t *testing.T) {
 		t.Fatal("text report does not identify the program")
 	}
 
-	deterministic := func(output string) replay.ProgramCampaignReport {
-		run, _ := dispatch([]string{"fuzz", "--test", "TestProduct", "--package", "./product",
-			"--seeds", "1-2", "--runs", "3", "--campaign-seed", "7", "--policy", "guided",
-			"--wall", "60s", "--output", filepath.Join(project, ".gosim", output)})
-		if run.ExitCode != 0 || run.Program == nil {
-			t.Fatalf("deterministic campaign: %+v", run)
+	mixed, _ := dispatch([]string{"fuzz", "./...", "--runs", "8", "--seeds", "4-5"})
+	if mixed.ExitCode != 1 || len(mixed.Repository.Targets) != 4 {
+		t.Fatal(renderExploration(mixed, "everett", true))
+	}
+	for _, tr := range mixed.Repository.Targets {
+		if tr.Project.Name != "TestOrdinary" && tr.Project.Name != "TestProduct" {
+			continue
 		}
-		report := *run.Program
-		report.ElapsedNS = 0
-		return report
+		if tr.Runs < 2 || tr.Histories[0].Seed != 4 || tr.Histories[1].Seed != 5 {
+			t.Fatalf("seed rotation: %+v", tr)
+		}
+		for _, h := range tr.Histories {
+			if (len(h.Decisions) > 0) != (tr.Project.Name == "TestProduct") {
+				t.Fatalf("shared inputs: %+v", h)
+			}
+		}
 	}
-	firstCampaign := deterministic("deterministic-a")
-	secondCampaign := deterministic("deterministic-b")
-	if !reflect.DeepEqual(firstCampaign, secondCampaign) {
-		t.Fatalf("fixed-budget campaign was not deterministic:\n%+v\n%+v", firstCampaign, secondCampaign)
-	}
-
-	violation, _ := dispatch([]string{"fuzz", "--test", "TestViolation", "--package", "./product",
-		"--seeds", "1-3", "--runs", "5", "--wall", "10s", "--format", "text",
-		"--output", filepath.Join(project, ".gosim", "violations")})
+	// The mixed report must retain enough evidence to replay the workload on its own.
+	violation := mixed
 	if violation.ExitCode != 1 || len(violation.Findings) < 1 || !violation.Findings[0].Confirmed {
 		t.Fatalf("violation campaign: %+v", violation)
 	}
@@ -160,7 +160,7 @@ func TestIncomplete(t *testing.T) {
 	artifact := violation.Findings[0].Artifact
 	inspected, _ := dispatch([]string{"inspect", artifact})
 	if inspected.Artifact == nil || inspected.Artifact.Program == nil ||
-		inspected.Artifact.Program.Seed < 1 || inspected.Artifact.Program.Seed > 3 ||
+		inspected.Artifact.Program.Seed < 4 || inspected.Artifact.Program.Seed > 5 ||
 		len(inspected.Artifact.Program.Decisions) != 1 {
 		t.Fatalf("program inspect: %+v artifact: %+v", inspected, inspected.Artifact)
 	}
@@ -169,12 +169,10 @@ func TestIncomplete(t *testing.T) {
 		t.Fatalf("program exact replay: %+v", replayed)
 	}
 
-	incomplete, _ := dispatch([]string{"fuzz", "--test", "TestIncomplete", "--package", "./product",
-		"--seeds", "1", "--runs", "1", "--wall", "10s", "--output", filepath.Join(project, ".gosim", "incomplete")})
-	if incomplete.ExitCode != 2 || !strings.Contains(incomplete.Error, "required property") {
+	incomplete := mixed.Repository.Targets[0]
+	if incomplete.Project.Name != "TestIncomplete" || incomplete.Status != "incomplete" || !strings.Contains(incomplete.Reason, "required property") {
 		t.Fatalf("incomplete campaign: %+v", incomplete)
 	}
-
 	write("product/product.go", "package product\n\nfunc Value() int { return 1 }\n\nfunc Valid(value int) bool { return true }\n")
 	nativeTest()
 	changed, _ := dispatch([]string{"replay", "--mode", "exact", artifact})

@@ -6,7 +6,7 @@ lets you tell Everett which result would be wrong.
 
 Your Go test controls setup, call order and goroutines. Everett supplies
 inputs, varies the simulated schedule and records the checks you make.
-For automatic exploration without a test, see the [repository quickstart](../README.md#explore-a-go-module).
+See the [mixed campaign example](../README.md#try-a-mixed-campaign).
 
 ## Catch a lossy conversion
 

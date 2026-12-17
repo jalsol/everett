@@ -7,100 +7,47 @@ trusted Go module. Choose the command that matches your question.
 | --- | --- |
 | See what Everett can run | `everett discover ./... --format text` |
 | Explore the module | `everett fuzz ./... --format text` |
-| Focus on one service | `everett fuzz ./cmd/server --format text` |
-| Check a rule you wrote | `everett fuzz --test TestByte --format text` |
+| Select a test across packages | `everett fuzz ./... --test TestCheckout` |
+| Run a single named test in the current package | `everett fuzz --test TestByte` |
 
-A package pattern selects **repository mode**. Everett generates the test
-harness. A named test selects **workload mode** and must call
-`scenario.RunWorkload`. The [SDK guide](scenario-sdk.md) includes a complete
-`TestByte` example.
+Discovery reads package metadata and test declarations without executing code.
+Both commands accept an exact top-level test name with a package pattern.
+Use `--package ./shop` with standalone `fuzz --test` instead of a positional pattern.
+Tests with the same name in different packages have independent histories.
 
-## Read a repository report
+## Read a campaign report
 
-Start with `discover`. It reads package metadata and source without executing
-initializers or starting services. A discovered route is a candidate. Only
-a fuzz run can show whether the application registered it and handled a request.
+Everett runs ordinary tests and [scenario workloads](scenario-sdk.md) in a
+temporary copy of the module. Each test owns its setup, operations and cleanup.
+An HTTP test can start a server and send its own requests. Add the `net` feature
+in `gosim.json` when simulated networking is needed. GoSim v0.9.2 rejects
+`net/http/httptest` and cannot translate `net/http` on Go 1.26.12.
+On Go 1.26.9 you can exercise a handler with an authored response writer.
 
-Everett schedules applications first, then gives ordinary tests and functions
-turns in each round. The origin of a finding tells you how to investigate it.
-
-| Origin | What ran | What to check first |
-| --- | --- | --- |
-| `application` | A simulated client sent traffic to a running service. | Read the request sequence and handler events. |
-| `test` | GoSim ran a top-level `TestXxx(*testing.T)` with its usual cleanup and skip behavior. | Check the failing assertion and simulation seed. |
-| `component` | A generated harness called a function directly. | Check whether callers allow the generated arguments. |
-
-### HTTP services
-
-Everett recognizes literal `Handle` and `HandleFunc` registrations on the
-default or an explicit `http.ServeMux`. It follows imports within the module,
-including transitive imports outside the selected pattern. For example,
-`./cmd/server` can exercise a handler registered in `internal/routes` without
-running that package's standalone tests.
-
-Supported startup calls include `http.ListenAndServe`,
-`(*http.Server).ListenAndServe` and `net.Listen("tcp", address)` followed by
-`http.Serve` or `Server.Serve`. Loopback addresses and port `0` work inside
-the simulation. TLS, framework routers and dynamically computed route
-patterns fall outside the current HTTP adapter.
-
-The client varies path values, query parameters and JSON bodies. It tries
-boundary values, empty input and malformed data. After a successful create,
-it can reuse a scalar ID from the response in overlapping `GET` and `DELETE`
-requests for the same resource.
-
-Read **attempted** and **reached** together. If a route shows ten attempts
-and zero entries, check middleware and authentication first. A client can
-receive a response before the registered handler runs. A plain HTTP 500
-is an observation. A recorded handler panic can become a finding even when
-`net/http` recovers it. Everett treats `http.ErrAbortHandler` as an intentional abort.
-
-### Direct function calls
-
-Everett starts with zero values, then varies scalars, strings, byte slices,
-other slices, structs and pointers of bounded depth. It skips methods,
-generic and variadic functions, and signatures that require interfaces,
-maps, channels, function values or imported types. Check the gaps in the
-report before drawing conclusions about coverage.
+Check each test's status, run count and reason. A blocked package does not
+prevent independent tests from running. A skipped test supplies no evidence
+of success. An unattempted test received no turn before a limit. If nothing
+matches, add a Go test or have an agent write a workload. A passing campaign
+only covers operations exercised by those tests.
 
 ## Set the search budget
 
-One invocation of `fuzz` is a campaign. These defaults apply when you omit
-the corresponding flags.
-
-| Flag | Repository | Named workload |
-| --- | --- | --- |
-| `--runs` | 100 worker runs, including confirmations | 5 search runs, plus confirmations |
-| `--wall` | 5 minutes of exploration | 5 seconds of search |
-| `--seeds` | 1, 2, 3, … independently per target | 1 on each run |
-
-Use `--seeds 1-5,9` to cycle through an explicit sequence. A confirmation
-reuses the failing seed and inputs. A repository run needs two remaining
-worker runs to confirm a newly observed failure.
+Package patterns default to 100 search runs and five minutes. Standalone
+`--test` defaults to five runs and five seconds. Set `--runs` and `--wall` to
+override them. Discovery and worker preparation share a separate five-minute
+limit. Tests take turns in stable order. Two additional confirmation runs
+reuse the failing seed and decisions within the wall limit.
 
 ```sh
-everett fuzz ./cmd/server --runs 30 --wall 2m --seeds 1-5,9 --format text
+everett fuzz ./... --runs 30 --wall 2m --seeds 1-5,9 --format text
 ```
 
-Repository discovery, workspace setup and worker builds share a separate
-five-minute budget. Everett builds each package's worker on first use.
-If preparation time runs out, ready workers can continue. The report identifies
-targets that still need a build. Increasing `--wall` only extends exploration.
-
-### Other fuzz options
-
-| Flag | Default | Purpose |
-| --- | --- | --- |
-| `--campaign-seed` | `1` | Control input generation and search choices independently of scheduling. |
-| `--policy` | `guided` | Select earlier cases for mutation using feedback or choose `uniform` for uniform selection. |
-| `--format` | `json` | Use `text` for a short report or `trace` for more detail. |
-| `--output` | `.gosim/findings` | Set the evidence directory. |
-| `--package` | `.` | Select the package containing `--test`. |
-| `--input-seed` | `0` | Set a named workload's fresh input seed. Zero uses the campaign seed. |
-| `--fault-profile` | Off | Supply a fault profile for a named workload. |
-
-Use either a package pattern or `--test`. A pattern cannot be combined with
-`--package` or `--fault-profile`.
+Use `--seeds` to cycle through a sequence per test. By default seeds advance
+from the campaign seed. Use `--campaign-seed` (default 1) for reproducibility,
+`--input-seed` to override the initial SDK input seed and `--policy uniform`
+to replace guided parent selection. Each workload has its own mutation corpus.
+Use `--format text` or `trace` for human-readable results. JSON is the default.
+Use `--output` to change the findings directory.
 
 ## Inspect and replay a finding
 
@@ -120,9 +67,10 @@ everett replay --mode exact "$casefile"
 ```
 
 Use **exact** before editing. Everett checks the build identity and
-reconstructs the case. For repository findings, changes to the source or
-generated harness can invalidate replay. Keep reports and build outputs
-under `.gosim/` or outside the module.
+reconstructs the case from the authored test. Keep build outputs under
+`.gosim/` or outside the module. For historical generated repository cases,
+use the Everett version that saved them. Migrate by writing a Go test that
+makes the original requests or calls and asserts the expected outcome.
 
 After fixing the code, run the saved case against the new build.
 
@@ -136,7 +84,7 @@ check can still run.
 
 ## Run in CI
 
-Progress goes to stderr. Capture the JSON report from stdout and retain the
+Capture the JSON report from stdout and retain the
 findings directory, including companion evidence. Restrict access because
 requests and responses can contain sensitive data.
 
@@ -198,7 +146,7 @@ node and filesystem targets in `Workload.Nodes`.
 | Symptom | What to check |
 | --- | --- |
 | A service is blocked at startup | Check configuration and dependencies. Everett does not supply credentials or start external databases. Independent targets can still run. |
-| Repository preparation fails | Check for local `replace` directives, which the disposable module does not support. The copy uses Go 1.26.9 and GoSim v0.9.2. Allow Go to download them on first use. |
+| Repository preparation fails | GoSim v0.9.2 uses Go 1.26.9 when allowed by the prepared module, otherwise Go 1.26.12. Allow Go to download them on first use. |
 | A named workload fails to build | Check the GoSim tool dependency, `gosim.json` and C compiler. Run `go mod download all` before switching to `GOPROXY=off`. |
 | A finding stays unconfirmed | Check the remaining run budget, worker errors and whether both reruns produced the same failure. |
 | Replay rejects a file | Pass the finding JSON, keep its companion file and check whether the original source has changed. |

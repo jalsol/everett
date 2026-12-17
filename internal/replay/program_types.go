@@ -16,6 +16,7 @@ const (
 
 // ProgramRun is the recorded evidence for one ordinary-program execution.
 type ProgramRun struct {
+	Skipped      bool                          `json:"skipped,omitempty"`
 	Version      int                           `json:"version"`
 	Test         ProjectTest                   `json:"test"`
 	Seed         int64                         `json:"seed"`
