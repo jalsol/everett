@@ -30,3 +30,19 @@ and a satisfied property. Restore the flag to run the broken example again.
 From the repository root, `go test ./cmd/everett -run TestDurabilityReplay`
 exercises both versions in a temporary module. Plain `go test` inside the
 example skips the workload because it needs a simulated crash.
+
+## Explore disk images at the acknowledgement
+
+From this directory, with `syncBeforeAck` set to `false`, run the
+[explicit checkpoint example](checkpoint_test.go). It needs no fault profile.
+
+```sh
+../../.gosim/everett fuzz --test TestCrashStates --runs 1 --wall 2m --format text
+```
+
+One execution checks up to 64 possible filesystem images immediately after
+the acknowledgement. The text report shows whether the iterator ran out of
+images or hit the budget. Run the printed exact replay, then enable
+`syncBeforeAck` and repeat with `--mode regression`. Syncing may reduce the
+number of possible disk images. The [SDK guide](../../docs/scenario-sdk.md#check-filesystem-crash-states)
+explains the evidence and limits.

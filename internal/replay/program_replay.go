@@ -132,6 +132,7 @@ func verifyProgramExact(reference, actual Artifact) error {
 		return fmt.Errorf("%w: injected faults changed", errReproducibility)
 	}
 	if !reflect.DeepEqual(before.Evaluations, after.Evaluations) ||
+		!reflect.DeepEqual(before.CrashChecks, after.CrashChecks) ||
 		!reflect.DeepEqual(before.Events, after.Events) ||
 		!reflect.DeepEqual(before.Coverage, after.Coverage) ||
 		!reflect.DeepEqual(before.Guidance, after.Guidance) ||
@@ -161,9 +162,36 @@ func verifyProgramRegression(reference, actual Artifact) ([]Verdict, error) {
 	if before.Invalid != "" || after.Invalid != "" || after.Checksum == "" {
 		return nil, fmt.Errorf("%w: incomplete program replay", errMissingEvidence)
 	}
+	if len(before.CrashChecks) != len(after.CrashChecks) {
+		return nil, fmt.Errorf("%w: crash checkpoint count changed", errIncompatible)
+	}
+	for i, check := range before.CrashChecks {
+		current := after.CrashChecks[i]
+		if check.Node != current.Node || check.MaxStates != current.MaxStates {
+			return nil, fmt.Errorf("%w: crash checkpoint %d changed target or budget", errIncompatible, i+1)
+		}
+	}
 	for _, previous := range before.Verdicts {
 		if previous.Property == nil || previous.Property.Status != scenario.Violation {
 			continue
+		}
+		// A fix can change the set of disk images. Recheck each current image
+		// rather than assuming that a prior state number still identifies it.
+		required := make(map[uint64]map[uint64]bool)
+		for _, ev := range before.Evaluations {
+			if ev.Property == previous.Name && ev.Checkpoint != 0 && required[ev.Checkpoint] == nil {
+				required[ev.Checkpoint] = make(map[uint64]bool)
+			}
+		}
+		for _, ev := range after.Evaluations {
+			if seen := required[ev.Checkpoint]; seen != nil && ev.Property == previous.Name {
+				seen[ev.State] = true
+			}
+		}
+		for i, check := range after.CrashChecks {
+			if seen := required[uint64(i+1)]; seen != nil && uint64(len(seen)) != check.Checked {
+				return nil, fmt.Errorf("%w: property %s missing on a recovery state at checkpoint %d", errMissingEvidence, previous.Name, i+1)
+			}
 		}
 		if !slices.ContainsFunc(after.Evaluations, func(evaluation testprotocol.Evaluation) bool {
 			return evaluation.Property == previous.Name

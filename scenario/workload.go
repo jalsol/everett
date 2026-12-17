@@ -66,11 +66,12 @@ const (
 
 // AssertionEvaluation is one recorded assertion outcome.
 type AssertionEvaluation struct {
-	Property  string
-	Kind      PropertyKind
-	Condition bool
-	Detail    string
-	At        time.Duration
+	Checkpoint, State uint64
+	Property          string
+	Kind              PropertyKind
+	Condition         bool
+	Detail            string
+	At                time.Duration
 }
 
 // LifecycleEvent is a named workload event or setup boundary.
@@ -120,6 +121,7 @@ type WorkloadContext struct {
 
 type workloadRun struct {
 	mu          sync.Mutex
+	recovery    recoveryRun
 	catalog     []Property
 	properties  map[string]PropertyKind
 	evaluations []AssertionEvaluation
@@ -274,7 +276,9 @@ func (c *WorkloadContext) assertion(property string, kind PropertyKind, conditio
 		}
 		return
 	}
+	state := c.run.recovery.currentState()
 	c.run.evaluations = append(c.run.evaluations, AssertionEvaluation{
+		Checkpoint: state.Checkpoint, State: state.Index,
 		Property: property, Kind: kind, Condition: condition, Detail: text, At: c.run.elapsed(),
 	})
 }

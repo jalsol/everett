@@ -25,6 +25,7 @@ type ProgramRun struct {
 	Decisions    []testprotocol.Decision       `json:"decisions,omitempty"`
 	Properties   []testprotocol.Property       `json:"properties"`
 	Evaluations  []testprotocol.Evaluation     `json:"evaluations,omitempty"`
+	CrashChecks  []testprotocol.CrashCheck     `json:"crash_checks,omitempty"`
 	Events       []testprotocol.LifecycleEvent `json:"events,omitempty"`
 	Coverage     []testprotocol.CoveragePoint  `json:"coverage,omitempty"`
 	Guidance     []testprotocol.GuidanceValue  `json:"guidance,omitempty"`
@@ -64,7 +65,7 @@ func (p ProgramRun) validate() error {
 	response := testprotocol.WorkloadResponse{
 		Version: testprotocol.WorkloadVersion, Test: p.Test.Name,
 		Properties: p.Properties, Decisions: p.Decisions, Evaluations: p.Evaluations,
-		Events: p.Events, Coverage: p.Coverage, Guidance: p.Guidance,
+		CrashChecks: p.CrashChecks, Events: p.Events, Coverage: p.Coverage, Guidance: p.Guidance,
 		Pauses: p.Pauses, FaultProfile: p.FaultProfile, Faults: p.Faults,
 	}
 	if err := response.Validate(); err != nil {

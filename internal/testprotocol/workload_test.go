@@ -230,3 +230,25 @@ func TestPairedCrashProfile(t *testing.T) {
 		t.Fatal("accepted outage without a target")
 	}
 }
+
+func TestCrashCheckValidation(t *testing.T) {
+	r := WorkloadResponse{Version: WorkloadVersion, Test: "TestStore", Properties: []Property{{ID: "p", Kind: "always"}},
+		CrashChecks: []CrashCheck{{Node: "store", MaxStates: 2, Checked: 1, Exhausted: true}},
+		Evaluations: []Evaluation{{Property: "p", Kind: "always", Checkpoint: 1, State: 1}}}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	r.CrashChecks[0].Exhausted = false
+	if r.Validate() == nil {
+		t.Fatal("partial result below budget")
+	}
+	r.CrashChecks[0].Exhausted = true
+	r.Evaluations[0].State = 2
+	if r.Validate() == nil {
+		t.Fatal("state outside checked range")
+	}
+	r.Evaluations[0].Checkpoint = 0
+	if r.Validate() == nil {
+		t.Fatal("state without checkpoint")
+	}
+}

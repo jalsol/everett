@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,6 +78,7 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 			response.Invalid = err.Error()
 		} else {
 			defer nodes.Close()
+			run.recovery = recoveryRun{ctx: ctx, nodes: nodes, fs: slices.Contains(request.Features, "fs")}
 			run.faults = newFaultController(run, request.FaultProfile, request.Seed, nodes, request.Features)
 			if run.faults != nil {
 				run.faults.start()
@@ -101,6 +103,7 @@ func executeWorkloadPlatform(ctx context.Context, workload Workload, request tes
 		response.Decisions = run.tape.recorded()
 	}
 	response.Evaluations = evaluationsToProtocol(run.evaluations)
+	response.CrashChecks = run.recovery.checks
 	response.Events = eventsToProtocol(run.events)
 	response.Coverage = coverageToProtocol(run.coverage)
 	response.Guidance = guidanceToProtocol(run.guidance)
@@ -150,6 +153,7 @@ func evaluationsToProtocol(evaluations []AssertionEvaluation) []testprotocol.Eva
 	result := make([]testprotocol.Evaluation, 0, len(evaluations))
 	for _, evaluation := range evaluations {
 		result = append(result, testprotocol.Evaluation{
+			Checkpoint: evaluation.Checkpoint, State: evaluation.State,
 			Property: evaluation.Property, Kind: string(evaluation.Kind),
 			Condition: evaluation.Condition, Detail: evaluation.Detail, AtNS: evaluation.At.Nanoseconds(),
 		})

@@ -38,3 +38,14 @@ Exact replay SHALL verify ordered node transitions. The integration example SHAL
 #### Scenario: Lost write
 - **WHEN** the example acknowledges a write lost on crash
 - **THEN** exact replay reproduces the violation and regression replay exercises the same check successfully after syncing before acknowledgement
+
+### Requirement: Replay explicit crash checkpoints
+Replay SHALL regenerate crash states from the workload and seed without persisting simulator handles.
+
+#### Scenario: Exact replay
+- **WHEN** the ordered checkpoint summaries or state assertions change
+- **THEN** exact replay rejects the mismatch
+
+#### Scenario: Regression replay
+- **WHEN** a fix changes the number of possible images
+- **THEN** replay permits different counts but requires the same checkpoint targets and budgets and exercises the previously violated recovery property on every checked image

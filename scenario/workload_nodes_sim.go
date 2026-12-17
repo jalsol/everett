@@ -46,7 +46,9 @@ func startWorkloadNodes(ctx context.Context, nodes []Node, features []string, ow
 		machine, err := gosim.NewMachine(gosim.MachineConfig{
 			Label: node.Name,
 			Main: func() {
-				nodeCtx, cancel := context.WithCancel(ctx)
+				// Crash discards goroutines even inside context operations. Keep the
+				// machine cancellation tree separate from the surviving test.
+				nodeCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 				err := run(nodeCtx)
 				cancel()
 				n.exited <- nodeReturn{err: err, at: owner.elapsed()}

@@ -174,6 +174,7 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 		Decisions:    response.Decisions,
 		Properties:   response.Properties,
 		Evaluations:  response.Evaluations,
+		CrashChecks:  response.CrashChecks,
 		Events:       response.Events,
 		Coverage:     response.Coverage,
 		Guidance:     response.Guidance,

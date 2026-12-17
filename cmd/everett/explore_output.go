@@ -27,6 +27,15 @@ func renderExploration(summary replay.Summary, executable string, trace bool) st
 				continue
 			}
 			fmt.Fprintf(&out, "  seed %d: %d decisions, %d evaluations\n", history.Seed, len(history.Decisions), len(history.Evaluations))
+			if history.Program != nil {
+				for i, check := range history.Program.CrashChecks {
+					coverage := "partial, limit reached"
+					if check.Exhausted {
+						coverage = "exhausted"
+					}
+					fmt.Fprintf(&out, "    checkpoint %d on %s: %d states checked (limit %d, %s)\n", i+1, check.Node, check.Checked, check.MaxStates, coverage)
+				}
+			}
 		}
 		for _, verdict := range summary.Verdicts {
 			status := "unexercised"

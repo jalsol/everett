@@ -175,3 +175,50 @@ The finding's `program.events` includes `node-start`, injected `node-stop` or
 application response from the new generation before asserting recovery.
 Keep the expected state in the client and reconstruct service state from disk
 on every boot. Data captured by the node closure can survive a simulated crash.
+
+### Check filesystem crash states
+
+Call `CheckCrashStates` from the workload after an explicit signal, such as a
+write acknowledgement. Enable `rt` and `fs` and omit scheduled fault classes.
+The call crashes the named node immediately and leaves it down. Use another
+live node for another checkpoint. Wait for the call to return before ending
+the workload. Overlapping and nested checks are invalid.
+
+```go
+report, err := w.CheckCrashStates("store", scenario.CrashOptions{MaxStates: 64},
+    func(ctx context.Context, state scenario.CrashState) error {
+        data, err := os.ReadFile("key")
+        if err != nil && !errors.Is(err, os.ErrNotExist) {
+            return err
+        }
+        w.Always("acknowledged-write-survives", string(data) == "value")
+        return nil
+    })
+if err != nil {
+    return err
+}
+w.Event("recovery-checked", map[string]string{
+    "states": fmt.Sprint(report.Checked),
+    "exhausted": fmt.Sprint(report.Exhausted),
+})
+```
+
+Each callback runs in a new machine with a restored filesystem. Reopen the
+store inside the callback. Captured variables can survive between callbacks,
+so keep the expected value in the client and read the actual value from disk.
+The callback receives the source node name and one-based `Checkpoint` and
+`Index`. Return errors for checks that could not run. Use assertions for
+application failures, which still allow other images to be checked.
+
+`MaxStates` must be positive. `Exhausted` means GoSim had no more images at
+this checkpoint. A partial result only covers the checked prefix. A passing
+assertion on that prefix says nothing about the remaining images. Normal worker
+time and response size limits still apply. Use a small budget to start.
+
+Findings store `program.crash_checks` in checkpoint order and tag recovery
+evaluations with `checkpoint` and `state`. Exact replay regenerates the images
+and compares ordered evidence. Regression replay keeps the targets and budgets
+and can check a different number of images. A previously violated recovery
+property must run on every checked image at the corresponding checkpoint.
+State numbers are local to one enumeration, so avoid using them as durable
+identifiers across builds.

@@ -52,12 +52,22 @@ type Decision struct {
 	Bytes    []byte   `json:"bytes,omitempty"`
 }
 
+// CrashCheck describes one explicit crash checkpoint in execution order.
+type CrashCheck struct {
+	Node      string `json:"node"`
+	MaxStates uint64 `json:"max_states"`
+	Checked   uint64 `json:"checked"`
+	Exhausted bool   `json:"exhausted"`
+}
+
 type Evaluation struct {
-	Property  string `json:"property"`
-	Kind      string `json:"kind"`
-	Condition bool   `json:"condition"`
-	Detail    string `json:"detail,omitempty"`
-	AtNS      int64  `json:"at_ns,omitempty"`
+	Checkpoint uint64 `json:"checkpoint,omitempty"`
+	State      uint64 `json:"state,omitempty"`
+	Property   string `json:"property"`
+	Kind       string `json:"kind"`
+	Condition  bool   `json:"condition"`
+	Detail     string `json:"detail,omitempty"`
+	AtNS       int64  `json:"at_ns,omitempty"`
 }
 
 type LifecycleEvent struct {
@@ -115,6 +125,7 @@ type WorkloadResponse struct {
 	Properties   []Property       `json:"properties"`
 	Decisions    []Decision       `json:"decisions,omitempty"`
 	Evaluations  []Evaluation     `json:"evaluations,omitempty"`
+	CrashChecks  []CrashCheck     `json:"crash_checks,omitempty"`
 	Events       []LifecycleEvent `json:"events,omitempty"`
 	Coverage     []CoveragePoint  `json:"coverage,omitempty"`
 	Guidance     []GuidanceValue  `json:"guidance,omitempty"`
@@ -294,7 +305,16 @@ func (r WorkloadResponse) Validate() error {
 			return fmt.Errorf("decisions[%d]: %w", i, err)
 		}
 	}
+	for i, check := range r.CrashChecks {
+		if check.Node == "" || check.Checked == 0 || check.Checked > check.MaxStates || (!check.Exhausted && check.Checked != check.MaxStates) {
+			return fmt.Errorf("crash_checks[%d] has invalid target or coverage", i)
+		}
+	}
 	for i, evaluation := range r.Evaluations {
+		cp, state := evaluation.Checkpoint, evaluation.State
+		if (cp == 0) != (state == 0) || cp > uint64(len(r.CrashChecks)) || (cp > 0 && state > r.CrashChecks[cp-1].Checked) {
+			return fmt.Errorf("evaluations[%d] has invalid crash state", i)
+		}
 		kind, exists := properties[evaluation.Property]
 		if !exists {
 			return fmt.Errorf("evaluations[%d] references undeclared property %q", i, evaluation.Property)

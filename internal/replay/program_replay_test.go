@@ -99,3 +99,29 @@ func TestProgramReplayRejectsMismatchAndIncomplete(t *testing.T) {
 		t.Fatalf("regression accepted a previously violated property that did not run: %+v", summary)
 	}
 }
+
+func TestRegressionRequiresCrashEvidence(t *testing.T) {
+	original := programReplayFixture()
+	original.Program.CrashChecks = []testprotocol.CrashCheck{{Node: "store", MaxStates: 8, Checked: 1, Exhausted: true}}
+	original.Program.Evaluations[0].Checkpoint = 1
+	original.Program.Evaluations[0].State = 1
+	original.Program.Checksum = original.Program.checksum()
+	before := programArtifact(original)
+	current := original
+	current.Program.CrashChecks = []testprotocol.CrashCheck{{Node: "store", MaxStates: 8, Checked: 2, Exhausted: true}}
+	after := programArtifact(current)
+	if err := verifyProgramExact(before, after); !errors.Is(err, errReproducibility) {
+		t.Fatalf("changed coverage: %v", err)
+	}
+	if _, err := verifyProgramRegression(before, after); !errors.Is(err, errMissingEvidence) {
+		t.Fatalf("missing state: %v", err)
+	}
+	after.Program.CrashChecks[0].MaxStates = 4
+	if _, err := verifyProgramRegression(before, after); !errors.Is(err, errIncompatible) {
+		t.Fatalf("changed budget: %v", err)
+	}
+	after.Program.CrashChecks = nil
+	if _, err := verifyProgramRegression(before, after); !errors.Is(err, errIncompatible) {
+		t.Fatalf("missing checkpoint: %v", err)
+	}
+}
