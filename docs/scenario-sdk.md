@@ -1,58 +1,163 @@
-# Write an Everett test
+# Write a workload with the scenario SDK
 
-[Run a complete example](user-manual.md#fuzz-an-ordinary-go-program) first.
-A workload is the part of a Go test Everett repeats. Your code starts the
-goroutines, calls the application and checks the results.
+Use a workload when you know a rule the application must obey. For example,
+a conversion can silently lose information without causing a panic. A workload
+lets you tell Everett which result would be wrong.
 
-## Ask for inputs
+Your Go test controls setup, call order and goroutines. Everett supplies
+inputs, varies the simulated schedule and records the checks you make.
+For automatic exploration without a test, see the [repository quickstart](../README.md#explore-a-go-module).
 
-Inside `Run`, use the supplied `*scenario.WorkloadContext`, called `w` here.
+## Catch a lossy conversion
+
+[Build the CLI](../README.md#install-from-source) first. Start in an empty
+directory and keep the same shell for the rest of the example. The SDK in
+`v0.2.0` provides the workload API used here.
+
+```sh
+export GOTOOLCHAIN=go1.26.12 GOWORK=off
+go mod init example.com/bytecheck
+go get github.com/jalsol/everett/scenario@v0.2.0
+go get -tool github.com/neria-cloud/gosim/cmd/gosim@v0.9.2
+echo '{"schema":2,"features":["rt"],"simulation_os":"linux"}' > gosim.json
+```
+
+In an existing module, keep your `go.mod` and merge the required features
+into your existing `gosim.json`. Use your package name in the test file.
+
+### Declare the rule
+
+The test makes a deliberately false claim. Every integer from 0 through 511
+should survive a conversion to a byte and back.
+
+```sh
+cat > byte_test.go <<'GO'
+package bytecheck
+
+import (
+    "context"
+    "testing"
+
+    "github.com/jalsol/everett/scenario"
+)
+
+func TestByte(t *testing.T) {
+    scenario.RunWorkload(t, scenario.Workload{
+        Properties: []scenario.Property{{ID: "round-trip", Kind: scenario.Always}},
+        Run: func(_ context.Context, w *scenario.WorkloadContext) error {
+            n := w.Int(0, 511)
+            w.Always("round-trip", int(byte(n)) == n)
+            return nil
+        },
+    })
+}
+GO
+go mod download all
+go test .
+```
+
+Plain `go test` runs the workload once. It chooses the lower bound, so the
+test passes with `n = 0`. Now let Everett search the range.
+
+```sh
+everett fuzz --test TestByte --seeds 1-10 --runs 10 --wall 60s --format text
+```
+
+Expect a confirmed `round-trip` violation and exit `1`. A byte can hold
+values up to 255. For example, converting 256 to a byte gives 0.
+
+### Replay before and after the fix
+
+In this fresh example, select the first finding. In a project with previous
+runs, use the exact path printed by the campaign.
+
+```sh
+casefile=$(find .gosim/findings -name finding-1.json -print -quit)
+everett inspect "$casefile"
+everett replay --mode exact "$casefile"
+```
+
+Exact replay should return `1` again. Widen the conversion to 16 bits and
+try the same input on the changed build.
+
+```sh
+sed -i 's/int(byte(n))/int(uint16(n))/' byte_test.go
+everett replay --mode regression "$casefile"
+```
+
+Expect `"result": "satisfied"` and exit `0`. This verifies the saved case.
+Run the fuzz command again to search for other failures.
+
+## Choose inputs
+
+Inside `Run`, the argument `w` is a `*scenario.WorkloadContext`.
 
 | Call | Everett supplies | Plain Go supplies |
 | --- | --- | --- |
-| `w.Int(1, 10)` | An integer from 1 through 10 | 1 |
-| `w.Choice([]string{"read", "write"})` | One listed string | "read" |
+| `w.Int(1, 10)` | An integer from 1 through 10, inclusive | `1` |
+| `w.Choice([]string{"read", "write"})` | One of the listed strings | `"read"` |
 | `w.Bytes(64)` | Up to 64 bytes | Empty input |
 
-Everett saves the values in request order. Replay must consume the same
-requests. Changing the order, type or bounds can invalidate a saved case.
+Everett records requests in order. Keep their types, bounds, options and
+order stable when checking a fix. If a code change introduces a new input
+request before the saved one, replay can no longer match the sequence.
 
-## Choose a check
+## Choose a property
 
-A property is a named expectation. Declare its ID and kind once in
-`Workload.Properties`, then use that ID in `Run`.
+Declare each property once in `Workload.Properties`. Use the matching method
+and ID inside `Run`. In the example, `scenario.Always` pairs with
+`w.Always("round-trip", condition)`.
+
+| Kind | What to report |
+| --- | --- |
+| `Always` | A condition that must hold every time you evaluate it. |
+| `AlwaysOrUnreachable` | A condition on a path that may never run. Any false evaluation violates it. |
+| `Sometimes` | A condition you want to see true at least once during the campaign. |
+| `Reachable` | Whether execution reached a particular state at least once. |
+| `Unreachable` | Whether execution reached a forbidden state. A true observation violates the property. |
+
+Checks record observations and let the workload continue. Report both true
+and false outcomes. For example, call `w.Reachable("queue-full", depth == capacity)`
+on every observation. Calling it only when the queue fills leaves no record
+of checks made while it was empty.
+
+Keep the same IDs and kinds across runs. Duplicate declarations or a changing
+property list invalidate the campaign. A property with no observations can
+appear as `unexercised`.
+
+## Explain a run and guide the search
+
+Call `w.SetupComplete()` when initialization ends. Use `w.Event` to record
+what happened and `w.Coverage` to mark states worth exploring again.
+For example, a queue workload can encourage higher occupancy while checking
+that the queue stays within its capacity.
 
 ```go
-scenario.RunWorkload(t, scenario.Workload{
-    Properties: []scenario.Property{{ID: "balance", Kind: scenario.Always}},
-    Run: func(_ context.Context, w *scenario.WorkloadContext) error {
-        balance := 100 - w.Int(0, 150)
-        w.Always("balance", balance >= 0, "balance after withdrawal")
-        return nil
-    },
-})
+w.Event("enqueue", map[string]string{"queue": "orders"})
+w.GuidanceNumber("depth", float64(depth), scenario.Higher)
+if depth == capacity {
+    w.Coverage("queue-full")
+}
+w.Always("within-capacity", depth <= capacity)
 ```
 
-| Kind | What the campaign checks |
+Declare `within-capacity` as `scenario.Always` before using this snippet.
+Guidance affects which inputs Everett tries next. Only the property decides
+whether the observed depth violates the rule.
+
+| Method | Direction |
 | --- | --- |
-| `Always` | The condition runs and is true every time. |
-| `AlwaysOrUnreachable` | Whenever the check runs, it must be true. |
-| `Sometimes` | The condition is true at least once. |
-| `Reachable` | At least one run reports reaching the site. |
-| `Unreachable` | Reporting that the site was reached is a violation. |
+| `GuidanceNumber` | `scenario.Higher` or `scenario.Lower` |
+| `GuidanceBool` | `scenario.True` or `scenario.False` |
+| `GuidanceJSON` | `scenario.Change`, `scenario.Higher` or `scenario.Lower` |
 
-Checks record evidence and let the test continue. Duplicate or conflicting
-IDs invalidate the run. A missing required observation leaves the result
-incomplete. Report both true and false outcomes so Everett can tell whether
-the check ran.
+## Control fault injection
 
-## Help Everett explore
+Declare simulated machines in `Workload.Nodes`. Register custom actions with
+`w.AddFaultHook(name, hook)`, where `hook` is a `func() error`. A hook error
+or panic leaves the run incomplete.
 
-- Mark the end of setup with `SetupComplete` and label steps with `Event`.
-- Use `Coverage` for named states such as a full queue. Use `GuidanceNumber`,
-  `GuidanceBool` or `GuidanceJSON` to steer search. Only checks decide correctness.
-- `PauseFaults` blocks new injections. Existing faults can continue.
-  Call `ResumeFaults` after the check. Register custom hooks with `AddFaultHook`.
-  A hook error or panic makes the run incomplete.
-
-See [fault configuration](user-manual.md#environment-faults).
+Use `w.PauseFaults()` to prevent new injections during a sensitive step.
+Existing faults can continue. Call `w.ResumeFaults()` when the step finishes.
+See [environment faults](user-manual.md#environment-faults) for the profile
+format and supported fault classes.
