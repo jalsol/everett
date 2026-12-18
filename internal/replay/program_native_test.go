@@ -28,6 +28,7 @@ func writeProgramModule(t *testing.T, root string) {
 	if data, err := os.ReadFile(filepath.Join(repoRoot(t), "go.sum")); err == nil {
 		write(filepath.Join(root, "go.sum"), string(data))
 	}
+	write(filepath.Join(root, "vendor", "modules.txt"), "stale vendoring must not be used\n")
 	write(filepath.Join(root, "gosim.json"), "{\"schema\":2,\"features\":[\"rt\"],\"simulation_os\":\"linux\"}\n")
 	write(filepath.Join(root, "product", "product.go"), "package product\n\nfunc Value() int { return 1 }\n")
 	write(filepath.Join(root, "product", "product_test.go"), `package product
@@ -36,6 +37,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
+	"reflect"
 	"testing"
 	"time"
 
@@ -129,6 +131,14 @@ func TestHookFailure(t *testing.T) {
 		},
 	})
 }
+
+func TestUnsupportedReflect(t *testing.T) {
+	reflect.TypeOf(make(chan int))
+}
+
+func TestBoom(t *testing.T) {
+	panic("boom from test")
+}
 `)
 
 }
@@ -219,6 +229,12 @@ func TestRunProgramWorker(t *testing.T) {
 	}
 	if ordinary, err := run("TestNoFrame", 1); err != nil || len(ordinary.Program.Decisions) != 0 {
 		t.Fatalf("ordinary test: %v", err)
+	}
+	if _, err := run("TestUnsupportedReflect", 1); err == nil || !strings.Contains(err.Error(), "simulator limitation") {
+		t.Fatalf("simulator limitation should be incomplete: %v", err)
+	}
+	if boom, err := run("TestBoom", 1); err != nil || len(boom.Program.Evaluations) != 1 || boom.Program.Evaluations[0].Detail != "panic: boom from test" {
+		t.Fatalf("panic evidence: %+v err=%v", boom.Program, err)
 	}
 	hookProfile := testprotocol.FaultProfile{
 		Version: testprotocol.FaultProfileVersion,

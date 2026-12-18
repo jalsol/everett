@@ -13,6 +13,7 @@ type RepositoryRequest struct {
 	ProgramRequest
 	Pattern      string
 	DiscoverOnly bool
+	AutoRuns     bool
 }
 
 type RepoCampaignReport struct {
@@ -54,6 +55,7 @@ func RunRepository(ctx context.Context, r RepositoryRequest) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	r.Runs = r.effectiveRuns(len(suite.tests))
 	report := &RepoCampaignReport{Pattern: r.Pattern, DiscoverOnly: r.DiscoverOnly, Budget: r.Runs}
 	summary := NewSummary(command, 0, "")
 	summary.Repository = report
@@ -126,6 +128,15 @@ func RunRepository(ctx context.Context, r RepositoryRequest) (Summary, error) {
 		}
 	}
 	return finishSuite(report, turns, summary.Findings, ctx.Err() != nil), nil
+}
+
+// effectiveRuns guarantees one turn per discovered test when the caller left
+// the budget at its default.
+func (r RepositoryRequest) effectiveRuns(tests int) int {
+	if r.AutoRuns && tests > r.Runs {
+		return tests
+	}
+	return r.Runs
 }
 
 // Build one worker per package. A package that cannot build consumes no

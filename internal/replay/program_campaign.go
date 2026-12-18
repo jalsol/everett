@@ -417,7 +417,7 @@ func guidanceImprovement(state map[string]programGuidanceState, value testprotoc
 }
 
 func decisionKey(decision testprotocol.Decision) string {
-	return fmt.Sprintf("%s:%d:%d:%s:%x", decision.Kind, decision.Min, decision.Max, decision.Choice, decision.Bytes)
+	return testprotocol.DecisionDigest([]testprotocol.Decision{decision})
 }
 
 func programCoverage(decisions, coverage, faults map[string]bool, guidance map[string]programGuidanceState, seeds map[int64]bool) ProgramCoverage {

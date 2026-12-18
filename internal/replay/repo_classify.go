@@ -45,6 +45,53 @@ func repoLogLines(log []byte) []string {
 	return lines
 }
 
+// repoUncaughtPanic returns the recovered value and whether its origin is a
+// GoSim runtime or shim function rather than the tested module.
+// shortcut: an application bug that surfaces inside a GoSim runtime helper is
+// reported incomplete; upgrade when GoSim classifies its own failures.
+func repoUncaughtPanic(log []byte) (string, bool, bool) {
+	for _, raw := range strings.Split(string(log), "\n") {
+		line := strings.TrimSpace(raw)
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var entry struct {
+			Msg       string   `json:"msg"`
+			Panic     string   `json:"panic"`
+			Traceback []string `json:"traceback"`
+		}
+		if json.Unmarshal([]byte(line), &entry) != nil || entry.Msg != "uncaught panic" {
+			continue
+		}
+		origin := repoPanicOrigin(entry.Traceback)
+		simulator := strings.HasPrefix(entry.Panic, "gosim ") || strings.HasPrefix(entry.Panic, "gosim:") ||
+			strings.Contains(origin, "github.com/neria-cloud/gosim/rt/runtime") ||
+			strings.Contains(origin, "github.com/neria-cloud/gosim/internal_/compat/") ||
+			strings.Contains(origin, "github.com/neria-cloud/gosim/internal/compat/")
+		return entry.Panic, simulator, true
+	}
+	return "", false, false
+}
+
+// repoPanicOrigin returns the function that panicked, skipping recovery frames.
+func repoPanicOrigin(traceback []string) string {
+	origin := ""
+	for i, frame := range traceback {
+		if !strings.HasPrefix(frame, "panic(") {
+			continue
+		}
+		for _, next := range traceback[i+1:] {
+			if next == "" || strings.HasPrefix(next, " ") || strings.HasPrefix(next, "\t") ||
+				strings.HasPrefix(next, "goroutine ") || strings.HasPrefix(next, "created by ") {
+				continue
+			}
+			origin = next
+			break
+		}
+	}
+	return origin
+}
+
 func repoRuntimeDiagnostic(text string) (string, string, string, bool) {
 	for _, line := range repoLogLines([]byte(text)) {
 		lower := strings.ToLower(line)

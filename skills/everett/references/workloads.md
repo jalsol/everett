@@ -52,6 +52,10 @@ preserving existing settings. Only make configuration edits within scope.
 GoSim models a subset of Linux operations. Raw syscalls, native dependencies
 and some standard packages can block translation. GoSim v0.9.2 rejects
 net/http/httptest and can reject net/http on Go 1.26.12. Check actual build
-diagnostics. Never substitute host services or a successful mock to conceal
-a blocked path. If a smaller supported component is worth testing, label
-the narrower claim explicitly.
+diagnostics. GoSim v0.9.2 supports Go 1.25 and 1.26; a module requiring Go
+1.27 exits 2. A package containing benchmarks or `testing.B` is blocked. With
+`fs` enabled, the simulated filesystem starts empty at `/app`, so tests that
+read repository files report a missing file. Panics from GoSim's own runtime
+or shims are reported incomplete, not confirmed. Never substitute host
+services or a successful mock to conceal a blocked path. If a smaller
+supported component is worth testing, label the narrower claim explicitly.

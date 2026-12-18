@@ -136,7 +136,10 @@ func repoCopyTree(source, destination, output string) error {
 			return err
 		}
 		if entry.IsDir() {
-			if repoSkipDirectories[entry.Name()] || (output != "" && path == output) {
+			// Module rewriting makes the copied go.mod disagree with vendor/modules.txt.
+			// The module cache supplies dependencies instead.
+			if repoSkipDirectories[entry.Name()] || (output != "" && path == output) ||
+				path == filepath.Join(source, "vendor") {
 				return filepath.SkipDir
 			}
 			return os.MkdirAll(filepath.Join(destination, rel), 0o755)

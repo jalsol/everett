@@ -73,6 +73,14 @@ func TestProgramCampaignDeterministicFixedBudget(t *testing.T) {
 	}
 }
 
+func TestDecisionKeyDistinguishesValues(t *testing.T) {
+	first := testprotocol.Decision{Kind: testprotocol.InputInt, Min: 1, Max: 9, Int: 1}
+	second := testprotocol.Decision{Kind: testprotocol.InputInt, Min: 1, Max: 9, Int: 2}
+	if decisionKey(first) == decisionKey(second) {
+		t.Fatal("different integer decisions share a coverage key")
+	}
+}
+
 func TestProgramCampaignPrioritizesEvidence(t *testing.T) {
 	for _, useGuidance := range []bool{false, true} {
 		t.Run(fmt.Sprintf("guidance=%v", useGuidance), func(t *testing.T) {

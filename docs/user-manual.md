@@ -18,7 +18,9 @@ Tests with the same name in different packages have independent histories.
 ## Read a campaign report
 
 Everett runs ordinary tests and [scenario workloads](scenario-sdk.md) in a
-temporary copy of the module. Each test owns its setup, operations and cleanup.
+temporary copy of the module. The copy ignores a root `vendor` directory and
+resolves dependencies through the module cache or configured proxy. Each test
+owns its setup, operations and cleanup.
 An HTTP test can start a server and send its own requests. Add the `net` feature
 in `gosim.json` when simulated networking is needed. GoSim v0.9.2 rejects
 `net/http/httptest` and cannot translate `net/http` on Go 1.26.12.
@@ -32,11 +34,13 @@ only covers operations exercised by those tests.
 
 ## Set the search budget
 
-Package patterns default to 100 search runs and five minutes. Standalone
-`--test` defaults to five runs and five seconds. Set `--runs` and `--wall` to
-override them. Discovery and worker preparation share a separate five-minute
-limit. Tests take turns in stable order. Two additional confirmation runs
-reuse the failing seed and decisions within the wall limit.
+Package patterns default to 100 search runs and five minutes; the default
+budget is raised to the number of discovered tests so the run limit does not
+leave tests unattempted. Standalone `--test` defaults to five runs and five
+seconds. Set `--runs` and `--wall` to override it. Discovery and worker
+preparation share a separate five-minute limit. Tests take turns in stable
+order. Two additional confirmation runs reuse the failing seed and decisions
+within the wall limit.
 
 ```sh
 everett fuzz ./... --runs 30 --wall 2m --seeds 1-5,9 --format text
@@ -54,7 +58,8 @@ Use `--output` to change the findings directory.
 Everett reruns a candidate twice. Matching failures can confirm a panic,
 runtime failure, runtime-reported deadlock, failed test or property violation.
 Timeouts, harness errors, unexplained worker loss and inconsistent reruns
-leave the result incomplete.
+leave the result incomplete. A panic whose origin is GoSim's own runtime or
+shims is a simulator limitation and also leaves the result incomplete.
 
 Copy the finding path from the report. Keep its companion evidence alongside
 it and keep the original module available. Replace the example path below
@@ -160,6 +165,10 @@ lost acknowledged write, exact replay and a fix verified by regression replay.
 | Symptom | What to check |
 | --- | --- |
 | A service is blocked at startup | Check configuration and dependencies. Everett does not supply credentials or start external databases. Independent targets can still run. |
+| A test reads a file from the module | When `fs` is enabled, GoSim starts each machine with an empty simulated filesystem at `/app`; repository files are not copied into it. Tests that read `testdata` or config files report a missing file, not an application defect. Enable `fs` only for workloads that create their own files. |
+| A package uses benchmarks or `testing.B` | GoSim v0.9.2 has no `testing.B`, so every test in that package is blocked. |
+| A test takes more than two seconds | Each worker run has a two-second wall limit. Longer tests are reported incomplete. |
+| A module requires Go 1.27 or later | GoSim v0.9.2 supports Go 1.25 and 1.26 only. Everett exits 2 before running tests. |
 | Repository preparation fails | GoSim v0.9.2 uses Go 1.26.9 when allowed by the prepared module, otherwise Go 1.26.12. Allow Go to download them on first use. |
 | A named workload fails to build | Check the GoSim tool dependency, `gosim.json` and C compiler. Run `go mod download all` before switching to `GOPROXY=off`. |
 | A finding stays unconfirmed | Check the remaining run budget, worker errors and whether both reruns produced the same failure. |

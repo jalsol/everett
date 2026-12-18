@@ -94,3 +94,13 @@ func TestBlocked(t *testing.T){missingDependency()}`)
 	replay("exact", 2)
 	replay("regression", 0)
 }
+
+func TestUnsupportedGoVersion(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFixture(t, "go.mod", "module example.org/new\n\ngo 1.99.0\n")
+	writeFixture(t, "new_test.go", "package new\nimport \"testing\"\nfunc TestNew(t *testing.T){}\n")
+	s, _ := dispatch([]string{"discover", "./..."})
+	if s.ExitCode != 2 || !strings.Contains(s.Error, "GoSim v0.9.2 supports Go 1.25 and 1.26") {
+		t.Fatalf("%+v", s)
+	}
+}

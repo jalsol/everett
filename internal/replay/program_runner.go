@@ -151,7 +151,12 @@ func (w *programWorker) run(ctx context.Context, request testprotocol.WorkloadRe
 		detail := ""
 		if result.Failed {
 			detail = repoTestFailureSignature(result.LogOutput, request.Test, result.Err)
-			if class, _, msg, ok := repoRuntimeDiagnostic(string(result.LogOutput) + "\n" + result.Err); ok {
+			if value, simulator, ok := repoUncaughtPanic(result.LogOutput); ok {
+				if simulator {
+					return ProgramResult{}, fmt.Errorf("incomplete worker run: simulator limitation: %s", value)
+				}
+				detail = "panic: " + value
+			} else if class, _, msg, ok := repoRuntimeDiagnostic(string(result.LogOutput) + "\n" + result.Err); ok {
 				detail = class + ": " + msg
 			}
 		}

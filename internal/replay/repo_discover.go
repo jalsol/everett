@@ -113,7 +113,11 @@ func discoverTests(ctx context.Context, pattern, name string) (testSuite, error)
 		return suite, err
 	}
 	if waitErr != nil {
-		return suite, fmt.Errorf("list packages: %w: %s", waitErr, diagnostics.String())
+		message := diagnostics.String()
+		if strings.Contains(message, "requires go >=") {
+			message += "\nGoSim v0.9.2 supports Go 1.25 and 1.26 only."
+		}
+		return suite, fmt.Errorf("list packages: %w: %s", waitErr, message)
 	}
 	for _, pkg := range packages {
 		if pkg.Module == nil || pkg.Dir == "" {

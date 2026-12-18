@@ -137,6 +137,7 @@ func dispatch(args []string) (replay.Summary, string) {
 				program.WallTime = repositoryDefaultWall
 			}
 		}
+		autoRuns := pattern != "" && program.Auto == nil && !explicit["runs"]
 		if program.Runs <= 0 || program.WallTime <= 0 {
 			return invalid(errors.New("fuzz requires positive --runs and --wall limits"))
 		}
@@ -178,7 +179,10 @@ func dispatch(args []string) (replay.Summary, string) {
 		}
 		program.Project.Name = *test
 		program.FaultProfile = profile
-		request.Repository = &replay.RepositoryRequest{Pattern: pattern, ProgramRequest: program}
+		request.Repository = &replay.RepositoryRequest{
+			Pattern: pattern, ProgramRequest: program,
+			AutoRuns: autoRuns,
+		}
 	case "discover":
 		test := flags.String("test", "", "exact Go test name")
 		flags.Func("format", "output format: json or text", func(value string) error {

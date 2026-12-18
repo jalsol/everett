@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -155,6 +156,13 @@ func TestWorkloadDecisionGenerationAndMutation(t *testing.T) {
 		if mutated.Kind != kinds[i].Kind {
 			t.Fatalf("kind changed: %+v", mutated)
 		}
+	}
+	fullRange := Decision{Kind: InputInt, Min: math.MinInt64, Max: math.MaxInt64, Int: math.MinInt64}
+	if err := fullRange.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := MutateDecision(fullRange, rng).Validate(); err != nil {
+		t.Fatalf("full-range int mutation: %v", err)
 	}
 }
 

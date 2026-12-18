@@ -559,7 +559,12 @@ func MutateDecision(decision Decision, rng *rand.Rand) Decision {
 	mutated := decision
 	switch decision.Kind {
 	case InputInt:
-		mutated.Int = decision.Min + int64(rng.Uint64N(uint64(decision.Max-decision.Min)+1))
+		span := uint64(decision.Max - decision.Min)
+		if span == math.MaxUint64 {
+			mutated.Int = int64(rng.Uint64())
+		} else {
+			mutated.Int = decision.Min + int64(rng.Uint64N(span+1))
+		}
 	case InputChoice:
 		mutated.Choice = decision.Options[rng.IntN(len(decision.Options))]
 	case InputBytes:

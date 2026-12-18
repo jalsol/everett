@@ -31,3 +31,22 @@ func TestSuiteBudgetGaps(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryDefaultBudgetCoversTests(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		request  RepositoryRequest
+		tests    int
+		wantRuns int
+	}{
+		{"default covers every test", RepositoryRequest{ProgramRequest: ProgramRequest{Runs: 100}, AutoRuns: true}, 150, 150},
+		{"default keeps its floor", RepositoryRequest{ProgramRequest: ProgramRequest{Runs: 100}, AutoRuns: true}, 29, 100},
+		{"explicit budget is honored", RepositoryRequest{ProgramRequest: ProgramRequest{Runs: 20}}, 29, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.request.effectiveRuns(tc.tests); got != tc.wantRuns {
+				t.Fatalf("effectiveRuns = %d, want %d", got, tc.wantRuns)
+			}
+		})
+	}
+}
